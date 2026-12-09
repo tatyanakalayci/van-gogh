@@ -70,11 +70,10 @@ export type Lag = {
  * screen width, so whatever leaves the left edge of a row re-enters at the
  * right edge of the row above it.
  *
- * "Snake" motion: every item has its own offset. Items near the head of the
- * snake (where the motion leads) run ahead, items near the tail trail behind,
- * proportionally to `spread`. When scrolling stops, spread goes to 0 and
- * everything settles back into a tight row. The snake coordinate is continuous
- * across the row wrap, so an item moving from one row to the next keeps its lag.
+ * "Snake" motion: each row moves as one piece, with its own offset. The row at
+ * the head (where the motion leads) runs ahead, rows towards the tail trail
+ * behind, proportionally to `spread`. When scrolling stops, spread goes to 0
+ * and the rows line up again.
  */
 export function placeItems(
   strip: Strip,
@@ -91,23 +90,19 @@ export function placeItems(
   const below = Math.ceil((viewH - centerY) / pitch) + 1;
   const L = strip.length;
   const out: Placed[] = [];
-  const snakeLen = (above + below + 1) * DESIGN_WIDTH;
   const forward = lag.spread >= 0;
 
+  const rows = above + below + 1;
   for (let row = -above; row <= below; row++) {
     const y = centerY + row * pitch;
     if (y > viewH || y + rowH < 0) continue;
+    // each row moves as one piece; rows further along the snake trail behind
+    const t = rows > 1 ? (row + above) / (rows - 1) : 0;
+    // head = where motion leads: top row when moving forward, bottom row when moving back
+    const k = forward ? t : 1 - t;
+    const weight = 0.5 - k; // head runs ahead (+), tail trails (−)
+    const offset = lag.current + lag.spread * weight;
     for (const item of strip.items) {
-      // where the item sits with no lag, to know its place along the snake
-      let rel0 = (item.x - (target + row * DESIGN_WIDTH)) % L;
-      if (rel0 < 0) rel0 += L;
-      if (rel0 > L / 2) rel0 -= L;
-      let t = ((row + above) * DESIGN_WIDTH + rel0 + item.w / 2) / snakeLen;
-      t = Math.min(1, Math.max(0, t));
-      // head = where motion leads: top-left when moving forward, bottom-right when moving back
-      const k = forward ? t : 1 - t;
-      const weight = 0.45 - 1.25 * k * k; // head runs ahead (+), tail trails (−)
-      const offset = lag.current + lag.spread * weight;
       let rel = (item.x - (offset + row * DESIGN_WIDTH)) % L;
       if (rel < 0) rel += L;
       for (const r of [rel, rel - L]) {
