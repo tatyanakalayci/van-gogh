@@ -1,22 +1,25 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { Period } from "@/content/types";
+import type { ImageAsset, Period } from "@/content/types";
 import { buildStrip, initialOffset, placeItems, DESIGN_WIDTH, type Placed } from "./layout";
 import { WorksRenderer } from "./renderer";
 import styles from "./WorksMode.module.css";
 
 type Props = {
   periods: Period[];
+  portrait?: ImageAsset | null;
   onSwitchMode?: () => void;
   onOpenPeriod?: (periodId: string, workId?: string) => void;
 };
 
 const WHEEL_SPEED = 1.0;
 const DRAG_SPEED = 1.4;
-const EASE = 0.09;
+const EASE = 0.075;
+/** how far (design px) the snake may stretch between head and tail */
+const SPREAD_MAX = 420;
 
-export default function WorksMode({ periods, onSwitchMode, onOpenPeriod }: Props) {
+export default function WorksMode({ periods, portrait, onSwitchMode, onOpenPeriod }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -70,12 +73,18 @@ export default function WorksMode({ periods, onSwitchMode, onOpenPeriod }: Props
     const makePlate = () => {
       const el = document.createElement("div");
       el.className = styles.plate;
-      el.innerHTML = `
+      const half = `
         <span class="${styles.title}">Vincent<br/>van Gogh</span>
-        <span class="${styles.arrowLeft}" aria-hidden="true"></span>
-        <button class="${styles.portrait}" aria-label="Switch to biography"></button>
-        <span class="${styles.arrowRight}" aria-hidden="true"></span>
-        <a class="${styles.info}" href="#info">info</a>`;
+        <a class="${styles.info}" href="#info">Info</a>
+        <span class="${styles.arrow}" aria-hidden="true"></span>`;
+      el.innerHTML = `
+        <div class="${styles.half}">${half}</div>
+        <div class="${styles.half} ${styles.mirrored}" aria-hidden="true">${half}</div>
+        <button class="${styles.portrait}" aria-label="Switch to biography"></button>`;
+      if (portrait?.url) {
+        const b = el.querySelector("button")!;
+        b.style.backgroundImage = `url("${portrait.url}?w=200&fm=webp")`;
+      }
       return el;
     };
 
@@ -113,7 +122,7 @@ export default function WorksMode({ periods, onSwitchMode, onOpenPeriod }: Props
     const frame = () => {
       raf = requestAnimationFrame(frame);
       const delta = target - current;
-      if (Math.abs(delta) > 0.01) {
+      if (Math.abs(delta) > 0.05) {
         current += delta * EASE;
         dirty = true;
       } else if (delta !== 0) {
@@ -122,7 +131,8 @@ export default function WorksMode({ periods, onSwitchMode, onOpenPeriod }: Props
       }
       if (!dirty) return;
       dirty = false;
-      placed = placeItems(strip, current, viewW, viewH);
+      const spread = SPREAD_MAX * Math.tanh((target - current) / SPREAD_MAX);
+      placed = placeItems(strip, target, viewW, viewH, { current, spread });
       if (pointer) {
         const h = hitTest(pointer.x, pointer.y);
         root.style.cursor = h && h.item.kind !== "plate" ? "pointer" : "";
@@ -219,7 +229,7 @@ export default function WorksMode({ periods, onSwitchMode, onOpenPeriod }: Props
       overlay.replaceChildren();
       renderer.destroy();
     };
-  }, [periods]);
+  }, [periods, portrait]);
 
   useEffect(() => {
     if (!toast) return;

@@ -1,3 +1,4 @@
+/* All sizes follow the 1920px Figma frame and scale with the screen via --s. */
 .root {
   position: fixed;
   inset: 0;
@@ -5,6 +6,7 @@
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
+  background: var(--bg);
 }
 
 .overlay {
@@ -20,10 +22,9 @@
   top: 0;
   display: flex;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: center;
   padding: 0;
-  font-size: max(11px, calc(15px * var(--s)));
-  letter-spacing: 0.02em;
+  font-size: max(12px, calc(24px * var(--s)));
   line-height: 1;
   pointer-events: auto;
   will-change: transform;
@@ -36,68 +37,78 @@
   will-change: transform;
 }
 
+/* One half of the plate; the second copy is turned 180° around the portrait. */
+.half {
+  position: absolute;
+  inset: 0;
+  transform-origin: calc(600px * var(--s)) 50%;
+}
+
+.mirrored {
+  transform: rotate(180deg);
+}
+
 .title {
   position: absolute;
-  left: 0;
-  top: 0;
-  font-size: max(14px, calc(22px * var(--s)));
-  line-height: 1.05;
-  font-style: italic;
+  left: calc(240px * var(--s));
+  top: calc(-2px * var(--s));
+  font-size: max(14px, calc(34px * var(--s)));
+  line-height: 0.92;
+  text-transform: uppercase;
   white-space: nowrap;
+}
+
+.info {
+  position: absolute;
+  left: calc(240px * var(--s));
+  bottom: 0;
+  font-size: max(9px, calc(15px * var(--s)));
+  line-height: 1;
+  letter-spacing: 0.25em;
+  text-transform: uppercase;
+  color: inherit;
+  text-decoration: none;
+  pointer-events: auto;
+}
+
+.mirrored .info {
+  pointer-events: none;
+}
+
+.info:hover {
+  text-decoration: underline;
+}
+
+.arrow {
+  position: absolute;
+  left: calc(527px * var(--s));
+  top: 50%;
+  width: 0;
+  height: 0;
+  transform: translate(-50%, -20%);
+  border-left: calc(5px * var(--s)) solid transparent;
+  border-right: calc(5px * var(--s)) solid transparent;
+  border-top: calc(8px * var(--s)) solid currentColor;
 }
 
 .portrait {
   position: absolute;
   top: 0;
-  left: 50%;
+  left: calc(600px * var(--s));
   width: calc(77px * var(--s));
   height: 100%;
   transform: translateX(-50%);
-  background:
-    radial-gradient(ellipse at 50% 38%, #c9a46a 0 22%, transparent 23%),
-    linear-gradient(160deg, #3c5a6e, #2b3c45);
+  background: #c9a24a center / cover no-repeat;
+  background-image:
+    radial-gradient(ellipse at 50% 30%, #e7c45a 0 30%, transparent 31%),
+    radial-gradient(ellipse at 50% 60%, #b97a4a 0 18%, transparent 19%),
+    linear-gradient(160deg, #6f8fb0, #3e5a78);
   pointer-events: auto;
   transition: transform 0.4s cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
 .portrait:hover {
   transform: translateX(-50%) scale(1.04);
-}
-
-.arrowLeft,
-.arrowRight {
-  position: absolute;
-  width: 0;
-  height: 0;
-  border-top: calc(4.7px * var(--s)) solid transparent;
-  border-bottom: calc(4.7px * var(--s)) solid transparent;
-}
-
-.arrowLeft {
-  left: calc(50% - 69px * var(--s));
-  top: calc(52px * var(--s));
-  border-right: calc(7.5px * var(--s)) solid currentColor;
-}
-
-.arrowRight {
-  left: calc(50% + 76px * var(--s));
-  top: calc(43px * var(--s));
-  border-left: calc(7.5px * var(--s)) solid currentColor;
-}
-
-.info {
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  font-size: max(11px, calc(15px * var(--s)));
-  line-height: 1;
-  color: inherit;
-  text-decoration: none;
-  pointer-events: auto;
-}
-
-.info:hover {
-  text-decoration: underline;
 }
 
 .toast {

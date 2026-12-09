@@ -3,8 +3,8 @@
 @import "@fontsource/eb-garamond/500.css";
 
 :root {
-  --bg: #f4f1ea;
-  --fg: #1a1814;
+  --bg: #ffffff;
+  --fg: #111111;
   --muted: #8a857a;
   --font-serif: "EB Garamond", Garamond, "Times New Roman", serif;
 }
