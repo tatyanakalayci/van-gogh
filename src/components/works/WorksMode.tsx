@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { ImageAsset, Period } from "@/content/types";
-import { buildStrip, initialOffset, placeItems, DESIGN_WIDTH, type Placed } from "./layout";
+import { buildStrip, initialOffset, placeItems, rowRange, DESIGN_WIDTH, type Placed } from "./layout";
 import { WorksRenderer } from "./renderer";
 import styles from "./WorksMode.module.css";
 
@@ -15,9 +15,14 @@ type Props = {
 
 const WHEEL_SPEED = 1.0;
 const DRAG_SPEED = 1.4;
-const EASE = 0.075;
-/** how far (design px) the snake may stretch between head and tail */
-const SPREAD_MAX = 420;
+/**
+ * Each row glides towards the scroll position on its own. The top row is the
+ * quickest, each row below a little slower, so the rows trail one another
+ * while moving and line up again when scrolling stops. Values are "share of
+ * the remaining distance covered per frame at 60 fps".
+ */
+const EASE_HEAD = 0.085;
+const EASE_TAIL = 0.04;
 
 export default function WorksMode({ periods, portrait, onSwitchMode, onOpenPeriod }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -38,8 +43,10 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenPerio
 
     let viewW = root.clientWidth;
     let viewH = root.clientHeight;
-    let current = initialOffset(strip);
-    let target = current;
+    let target = initialOffset(strip);
+    // one smoothed offset per row on screen; a row added by a resize starts where its neighbour is
+    const rowOffsets: number[] = [target];
+    const offsetOf = (rank: number) => rowOffsets[Math.min(rank, rowOffsets.length - 1)];
     let pointer: { x: number; y: number } | null = null;
     let placed: Placed[] = [];
     let raf = 0;
@@ -119,20 +126,28 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenPerio
     const hitTest = (x: number, y: number) =>
       placed.find((p) => x >= p.x && x < p.x + p.w && y >= p.y && y < p.y + p.h) ?? null;
 
-    const frame = () => {
+    let last = performance.now();
+    const frame = (now: number) => {
       raf = requestAnimationFrame(frame);
-      const delta = target - current;
-      if (Math.abs(delta) > 0.05) {
-        current += delta * EASE;
-        dirty = true;
-      } else if (delta !== 0) {
-        current = target;
+      const dt = Math.min(64, now - last) / (1000 / 60);
+      last = now;
+      const { count } = rowRange(viewW, viewH);
+      for (let rank = 0; rank < count; rank++) {
+        if (rowOffsets[rank] === undefined) rowOffsets[rank] = rowOffsets[rank - 1];
+        const cur = rowOffsets[rank];
+        const d = target - cur;
+        if (d === 0) continue;
+        if (Math.abs(d) < 0.02) {
+          rowOffsets[rank] = target;
+        } else {
+          const ease = EASE_HEAD + (EASE_TAIL - EASE_HEAD) * (count > 1 ? rank / (count - 1) : 0);
+          rowOffsets[rank] = cur + d * (1 - Math.pow(1 - ease, dt));
+        }
         dirty = true;
       }
       if (!dirty) return;
       dirty = false;
-      const spread = SPREAD_MAX * Math.tanh((target - current) / SPREAD_MAX);
-      placed = placeItems(strip, target, viewW, viewH, { current, spread });
+      placed = placeItems(strip, viewW, viewH, offsetOf);
       if (pointer) {
         const h = hitTest(pointer.x, pointer.y);
         root.style.cursor = h && h.item.kind !== "plate" ? "pointer" : "";

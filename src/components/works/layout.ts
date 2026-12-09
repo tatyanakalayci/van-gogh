@@ -58,50 +58,39 @@ export type Placed = {
  * screen width, so whatever leaves the left edge of a row re-enters at the
  * right edge of the row above it.
  */
-export type Lag = {
-  /** smoothed scroll offset */
-  current: number;
-  /** how far the smoothed offset trails the target, already clamped (design units) */
-  spread: number;
-};
-
-/**
- * Rows are copies of the same strip. Each row below is shifted forward by one
- * screen width, so whatever leaves the left edge of a row re-enters at the
- * right edge of the row above it.
- *
- * "Snake" motion: each row moves as one piece, with its own offset. The row at
- * the head (where the motion leads) runs ahead, rows towards the tail trail
- * behind, proportionally to `spread`. When scrolling stops, spread goes to 0
- * and the rows line up again.
- */
-export function placeItems(
-  strip: Strip,
-  target: number,
-  viewW: number,
-  viewH: number,
-  lag: Lag = { current: target, spread: 0 },
-): Placed[] {
+/** Rows shown for a viewport: ranks 0..count-1, rank `centre` is the row with the plate. */
+export function rowRange(viewW: number, viewH: number) {
   const s = viewW / DESIGN_WIDTH;
   const rowH = ROW_HEIGHT * s;
   const pitch = ROW_PITCH * s;
   const centerY = viewH / 2 - rowH / 2;
   const above = Math.ceil(centerY / pitch) + 1;
   const below = Math.ceil((viewH - centerY) / pitch) + 1;
+  return { s, rowH, pitch, centerY, above, count: above + below + 1 };
+}
+
+/**
+ * Rows are copies of the same strip. Each row below is shifted forward by one
+ * screen width, so whatever leaves the left edge of a row re-enters at the
+ * right edge of the row above it.
+ *
+ * Every row has its own scroll offset (`offsetOf(rank)`), so rows can trail
+ * one another while moving and line up again when scrolling stops.
+ */
+export function placeItems(
+  strip: Strip,
+  viewW: number,
+  viewH: number,
+  offsetOf: (rank: number) => number,
+): Placed[] {
+  const { s, rowH, pitch, centerY, above, count } = rowRange(viewW, viewH);
   const L = strip.length;
   const out: Placed[] = [];
-  const forward = lag.spread >= 0;
-
-  const rows = above + below + 1;
-  for (let row = -above; row <= below; row++) {
+  for (let rank = 0; rank < count; rank++) {
+    const row = rank - above;
     const y = centerY + row * pitch;
     if (y > viewH || y + rowH < 0) continue;
-    // each row moves as one piece; rows further along the snake trail behind
-    const t = rows > 1 ? (row + above) / (rows - 1) : 0;
-    // head = where motion leads: top row when moving forward, bottom row when moving back
-    const k = forward ? t : 1 - t;
-    const weight = 0.5 - k; // head runs ahead (+), tail trails (−)
-    const offset = lag.current + lag.spread * weight;
+    const offset = offsetOf(rank);
     for (const item of strip.items) {
       let rel = (item.x - (offset + row * DESIGN_WIDTH)) % L;
       if (rel < 0) rel += L;
