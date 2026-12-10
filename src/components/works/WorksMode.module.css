@@ -14,6 +14,8 @@
   inset: 0;
   pointer-events: none;
   --s: 1;
+  /* buttons, links and period numerals: 14px at 1920 wide, down to 9px on small screens */
+  --fs-small: max(9px, calc(14px * var(--s)));
 }
 
 .label {
@@ -24,7 +26,7 @@
   align-items: center;
   justify-content: center;
   padding: 0;
-  font-size: max(11px, calc(14px * var(--s)));
+  font-size: var(--fs-small);
   line-height: 1;
   pointer-events: auto;
   will-change: transform;
@@ -62,7 +64,7 @@
   position: absolute;
   left: calc(240px * var(--s));
   bottom: 0;
-  font-size: max(11px, calc(14px * var(--s)));
+  font-size: var(--fs-small);
   line-height: calc(18 / 14);
   letter-spacing: 0.27em;
   text-transform: uppercase;
