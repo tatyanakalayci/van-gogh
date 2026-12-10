@@ -321,13 +321,15 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
       const out: Placed[] = [];
       const k = 1 + (STRIP_K - 1) * e;
       // the other rows slide away, up and down
+      const { pitch } = rowRange(viewW, viewH);
       if (e < 1) {
         for (const p of placeItems(strip, viewW, viewH, offsetOf, margin)) {
           if (p.row === zoomRow) continue;
-          // rows part like a fan opening: the further from the clicked row, the further they go
-          const y = p.y + (p.y - startY) * 1.6 * e + (p.row < zoomRow ? -1 : 1) * e * p.h;
+          // the rows open up: everything above moves up together with the clicked row
+          // (so nothing overlaps), everything below moves down and off the screen
+          const y = p.row < zoomRow ? p.y - startY * e : p.y + (viewH - startY - pitch) * e;
           if (y > viewH + margin || y + p.h < -margin) continue;
-          out.push({ ...p, y, alpha: 1 - smoothstep(0.35, 0.9, e) });
+          out.push({ ...p, y });
         }
       }
       // the clicked row becomes the strip at the top
