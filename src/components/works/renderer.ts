@@ -112,7 +112,7 @@ export class WorksRenderer {
       dpr: Math.min(window.devicePixelRatio, 2),
       alpha: true,
       premultipliedAlpha: false,
-      antialias: true,
+      antialias: false, // only pixel-snapped rectangles: MSAA would cost a lot on big retina screens for nothing
     });
     this.gl = this.renderer.gl;
     this.canvas = this.gl.canvas as HTMLCanvasElement;
