@@ -2,7 +2,7 @@ import { defineField, defineType } from "sanity";
 
 export const work = defineType({
   name: "work",
-  title: "Work",
+  title: "Work (old)",
   type: "document",
   fields: [
     defineField({ name: "title", title: "Title", type: "string", validation: (r) => r.required() }),

@@ -17,12 +17,12 @@ export default defineConfig({
   schema: {
     types: schemaTypes,
     // "Site & Info page" is a single document: hide it from the "create new" menu
-    templates: (templates) => templates.filter((t) => t.schemaType !== "settings"),
+    templates: (templates) => templates.filter((t) => t.schemaType !== "settings" && t.schemaType !== "work"),
   },
   document: {
     actions: (actions, { schemaType }) =>
       schemaType === "settings" ? actions.filter((a) => a.action !== "duplicate" && a.action !== "delete") : actions,
   },
   plugins: [structureTool({ structure })],
-  tools: [{ name: "import", title: "Import", icon: DownloadIcon, component: ImportTool }],
+  tools: [{ name: "import", title: "Tools", icon: DownloadIcon, component: ImportTool }],
 });

@@ -3,7 +3,6 @@ import { ImagesIcon } from "@sanity/icons/Images";
 import { BookIcon } from "@sanity/icons/Book";
 import { EnvelopeIcon } from "@sanity/icons/Envelope";
 import { CogIcon } from "@sanity/icons/Cog";
-import { DocumentsIcon } from "@sanity/icons/Documents";
 
 /** Periods I–VII in order; each opens the period, which has Works and Biography tabs. */
 const periodsList = (S: StructureBuilder, title: string) =>
@@ -13,17 +12,7 @@ export const structure: StructureResolver = (S) =>
   S.list()
     .title("Van Gogh")
     .items([
-      S.listItem()
-        .title("Works")
-        .icon(ImagesIcon)
-        .child(
-          S.list()
-            .title("Works")
-            .items([
-              S.listItem().title("By period").icon(ImagesIcon).child(periodsList(S, "Works by period")),
-              S.documentTypeListItem("work").title("All works").icon(DocumentsIcon),
-            ]),
-        ),
+      S.listItem().title("Works").icon(ImagesIcon).child(periodsList(S, "Works by period")),
       S.listItem().title("Biography").icon(BookIcon).child(periodsList(S, "Biography by period")),
       S.documentTypeListItem("letter").title("Letters").icon(EnvelopeIcon),
       S.divider(),

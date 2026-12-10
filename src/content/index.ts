@@ -1,6 +1,6 @@
 import { cacheLife } from "next/cache";
 import { client } from "@/sanity/client";
-import seedPeriods from "./seed/periods.json";
+import seedJson from "./seed/periods.json";
 import type { Period, SiteContent } from "./types";
 
 const ROMAN = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"];
@@ -8,26 +8,35 @@ const ROMAN = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", 
 const query = /* groq */ `{
   "periods": *[_type == "period" && defined(number)] | order(number asc) {
     "id": _id, number, title, years,
-    "works": works[]-> {
-      "id": _id, title, year, aspect,
-      "image": image.asset-> { url, "width": metadata.dimensions.width, "height": metadata.dimensions.height }
+    "works": artworks[defined(asset)] {
+      "id": _key, title, year,
+      "image": asset-> { url, originalFilename, "width": metadata.dimensions.width, "height": metadata.dimensions.height }
     }
   },
   "portrait": *[_id == "settings"][0].portrait.asset-> { url, "width": metadata.dimensions.width, "height": metadata.dimensions.height }
 }`;
 
+type RawWork = {
+  id: string;
+  title: string | null;
+  year: string | null;
+  image: { url: string; originalFilename?: string; width: number; height: number } | null;
+};
 type Raw = {
-  periods: (Omit<Period, "numeral" | "works"> & {
-    works: (Omit<Period["works"][number], "aspect"> & { aspect?: number | null })[] | null;
-  })[];
+  periods: { id: string; number: number; title: string | null; years: string | null; works: RawWork[] | null }[];
   portrait: SiteContent["portrait"];
 };
 
-const seed = (): SiteContent => ({ periods: seedPeriods as Period[], portrait: null });
+const seedPeriods = seedJson as Period[];
+const seed = (): SiteContent => ({ periods: seedPeriods, portrait: null });
+
+/** "The_Sower-1888.jpg" → "The Sower-1888" */
+const fromFilename = (name?: string) => (name ? name.replace(/\.[a-z0-9]+$/i, "").replace(/_/g, " ").trim() : "");
 
 /**
  * Single entry point for all site content: reads the admin (Sanity).
- * While the admin is still empty, the placeholder data from the Figma layout is shown.
+ * A period with no images yet shows the placeholder works from the Figma layout,
+ * so the site stays complete while the admin is being filled in.
  * Changes made in the admin reach the site within a few minutes.
  */
 export async function getSiteContent(): Promise<SiteContent> {
@@ -40,25 +49,28 @@ export async function getSiteContent(): Promise<SiteContent> {
     console.error("Could not load content from Sanity, showing placeholders", e);
     return seed();
   }
-  const periods: Period[] = raw.periods
-    .map((p) => ({
-      ...p,
-      title: p.title ?? "",
-      years: p.years ?? "",
+  if (!raw.periods.length) return seed();
+  const periods: Period[] = raw.periods.map((p) => {
+    const works = (p.works ?? [])
+      .filter((w) => w.image?.url && w.image.width && w.image.height)
+      .map((w) => ({
+        id: `${p.id}-${w.id}`,
+        title: w.title?.trim() || fromFilename(w.image!.originalFilename) || "Untitled",
+        year: w.year ?? null,
+        aspect: w.image!.width / w.image!.height,
+        image: { url: `${w.image!.url}?h=400&fm=webp&q=80`, width: w.image!.width, height: w.image!.height },
+      }));
+    const placeholder = seedPeriods.find((sp) => sp.number === p.number);
+    return {
+      id: p.id,
+      number: p.number,
       numeral: ROMAN[p.number] ?? String(p.number),
-      works: (p.works ?? [])
-        .filter((w) => w && w.id)
-        .map((w) => ({
-          ...w,
-          title: w.title ?? "Untitled",
-          year: w.year ?? null,
-          aspect: w.image?.width && w.image?.height ? w.image.width / w.image.height : (w.aspect ?? 0.8),
-          image: w.image?.url ? { ...w.image, url: `${w.image.url}?h=400&fm=webp&q=80` } : null,
-        })),
-    }))
-    .filter((p) => p.works.length > 0);
-  if (periods.length === 0) return seed();
-  return { periods, portrait: raw.portrait ?? null };
+      title: p.title ?? placeholder?.title ?? "",
+      years: p.years ?? placeholder?.years ?? "",
+      works: works.length ? works : (placeholder?.works ?? []),
+    };
+  });
+  return { periods: periods.filter((p) => p.works.length > 0), portrait: raw.portrait ?? null };
 }
 
 export type * from "./types";

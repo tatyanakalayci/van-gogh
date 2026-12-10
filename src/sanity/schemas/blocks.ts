@@ -48,3 +48,22 @@ export const richText = defineType({
     defineArrayMember({ type: "figure" }),
   ],
 });
+
+/** A work inside a period: the image itself, with its title and year. */
+export const artwork = defineType({
+  name: "artwork",
+  title: "Work",
+  type: "image",
+  fields: [
+    defineField({ name: "title", title: "Title", type: "string" }),
+    defineField({ name: "year", title: "Year", type: "string" }),
+  ],
+  preview: {
+    select: { title: "title", year: "year", filename: "asset.originalFilename", media: "asset" },
+    prepare: ({ title, year, filename, media }) => ({
+      title: title || (filename ? String(filename).replace(/\.[a-z0-9]+$/i, "") : "Untitled"),
+      subtitle: year,
+      media,
+    }),
+  },
+});

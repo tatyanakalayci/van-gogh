@@ -21,12 +21,21 @@ export const period = defineType({
     defineField({ name: "title", title: "Title", type: "string", group: ["about", "biography"], validation: (r) => r.required() }),
     defineField({ name: "years", title: "Years", type: "string", group: ["about", "biography"], description: "For example 1853–1880" }),
     defineField({
-      name: "works",
+      name: "artworks",
       title: "Works",
       description:
-        "The works of this period, in the order they appear on the site. Drag to reorder. To add a work: “Add item” → “Create new”, then fill in the title and drop in the image.",
+        "Drag all the images of this period here at once (or use Upload). Then click each one to add its title and year. If the title is empty, the file name is used. Drag to change the order.",
       group: "works",
       type: "array",
+      options: { layout: "grid" },
+      of: [defineArrayMember({ type: "artwork" })],
+    }),
+    // Old list of separate work documents; replaced by "artworks". Kept hidden so old data does not show errors.
+    defineField({
+      name: "works",
+      title: "Old works list",
+      type: "array",
+      hidden: true,
       of: [defineArrayMember({ type: "reference", to: [{ type: "work" }] })],
     }),
     defineField({
