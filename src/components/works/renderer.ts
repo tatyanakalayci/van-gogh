@@ -156,7 +156,7 @@ export class WorksRenderer {
   }
 
   private entry(work: Work, periodIndex: number, seed: number): TexEntry {
-    let e = this.textures.get(work.id);
+    const e = this.textures.get(work.id);
     if (e) return e;
     const gl = this.gl;
     // until the real image arrives: a light grey tile, swapped for its blurred preview once decoded
@@ -169,11 +169,14 @@ export class WorksRenderer {
     };
     if (work.image?.lqip) {
       const img = new Image();
-      img.onload = () => {
-        entry.base.image = img;
-        this.onImageLoad?.();
-      };
       img.src = work.image.lqip;
+      img.decode().then(
+        () => this.enqueue(() => {
+          entry.base.image = img;
+          entry.base.update(); // upload now, inside the per-frame budget
+        }),
+        () => {},
+      );
     }
     this.textures.set(work.id, entry);
     return entry;
@@ -185,15 +188,27 @@ export class WorksRenderer {
     e.requested = true;
     const img = new Image();
     img.crossOrigin = "anonymous";
-    img.decoding = "async";
-    img.onload = () => {
-      const gl = this.gl;
-      e.full = new Texture(gl, { image: img, generateMipmaps: false, minFilter: gl.LINEAR });
-      e.loadedAt = performance.now();
-      this.onImageLoad?.();
-    };
     img.src = `${work.image.url}?h=${this.imageHeight}&auto=format&q=80`;
+    // decode off the main thread first, so the GPU upload later doesn't have to
+    img.decode().then(
+      () =>
+        this.enqueue(() => {
+          const gl = this.gl;
+          e.full = new Texture(gl, { image: img, generateMipmaps: false, minFilter: gl.LINEAR });
+          e.full.update(); // upload now, inside the per-frame budget
+          e.loadedAt = performance.now();
+        }),
+      () => {},
+    );
   }
+
+  /** Images ready to go to the GPU. A few per frame, so scrolling never stalls on a burst. */
+  private ready: (() => void)[] = [];
+  private enqueue(fn: () => void) {
+    this.ready.push(fn);
+    this.onImageLoad?.();
+  }
+  private static UPLOADS_PER_FRAME = 2;
 
   /** Called when an image finished loading, so the scene can be redrawn. */
   onImageLoad?: () => void;
@@ -215,6 +230,8 @@ export class WorksRenderer {
     const u = this.program.uniforms;
     const now = performance.now();
     let fading = false;
+    for (let i = 0; i < WorksRenderer.UPLOADS_PER_FRAME && this.ready.length; i++) this.ready.shift()!();
+    if (this.ready.length) fading = true; // keep drawing until the queue is empty
     const draw = (tex: Texture, alpha: number) => {
       u.tMap.value = tex;
       u.uAlpha.value = alpha;
