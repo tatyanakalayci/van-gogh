@@ -1,4 +1,5 @@
 import { defineArrayMember, defineField, defineType } from "sanity";
+import { BulkUploadInput } from "../BulkUploadInput";
 
 export const period = defineType({
   name: "period",
@@ -24,10 +25,11 @@ export const period = defineType({
       name: "artworks",
       title: "Works",
       description:
-        "Drag all the images of this period here at once (or use Upload). Then click each one to add its title and year. If the title is empty, the file name is used. Drag to change the order.",
+        "Drop all the images of this period into the box below at once. Then click an image to check its title and year. Drag images in the grid to change the order.",
       group: "works",
       type: "array",
       options: { layout: "grid" },
+      components: { input: BulkUploadInput },
       of: [defineArrayMember({ type: "artwork" })],
     }),
     // Old list of separate work documents; replaced by "artworks". Kept hidden so old data does not show errors.
