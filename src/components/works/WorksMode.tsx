@@ -59,9 +59,13 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenPerio
       viewW = root.clientWidth;
       viewH = root.clientHeight;
       renderer.resize(viewW, viewH);
+      renderer.setRowHeight(rowRange(viewW, viewH).rowH);
       dirty = true;
     };
     resize();
+    renderer.onImageLoad = () => {
+      dirty = true;
+    };
     const ro = new ResizeObserver(resize);
     ro.observe(root);
 
@@ -129,6 +133,7 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenPerio
       placed.find((p) => x >= p.x && x < p.x + p.w && y >= p.y && y < p.y + p.h) ?? null;
 
     let last = performance.now();
+    let lastPreload = -Infinity;
     const frame = (now: number) => {
       raf = requestAnimationFrame(frame);
       const dt = Math.min(64, now - last) / (1000 / 60);
@@ -154,10 +159,17 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenPerio
         const h = hitTest(pointer.x, pointer.y);
         root.style.cursor = h && h.item.kind !== "plate" ? "pointer" : "";
       }
-      renderer.render(placed, (id) => periodIndex.get(id) ?? 0, {
+      const periodOf = (id: string) => periodIndex.get(id) ?? 0;
+      const fading = renderer.render(placed, periodOf, {
         gray: () => 0,
         alpha: () => 1,
       });
+      if (fading) dirty = true;
+      // start loading what is about to scroll in: half a screen beyond each edge
+      if (now - lastPreload > 200) {
+        lastPreload = now;
+        renderer.preload(placeItems(strip, viewW, viewH, offsetOf, viewW / 2), periodOf);
+      }
       updateOverlay();
     };
     raf = requestAnimationFrame(frame);

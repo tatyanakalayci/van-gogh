@@ -73,6 +73,26 @@ function placeholderCanvas(work: Work, periodIndex: number, seed: number) {
   return c;
 }
 
+const FADE_MS = 350;
+
+type TexEntry = {
+  /** placeholder or blurred preview, available at once */
+  base: Texture;
+  /** the real image, once downloaded */
+  full: Texture | null;
+  loadedAt: number;
+  requested: boolean;
+};
+
+function solidCanvas(color: string) {
+  const c = document.createElement("canvas");
+  c.width = c.height = 2;
+  const ctx = c.getContext("2d")!;
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, 2, 2);
+  return c;
+}
+
 export type DrawState = {
   /** 0 = full colour, 1 = black and white */
   gray: (p: Placed) => number;
@@ -84,7 +104,7 @@ export class WorksRenderer {
   private gl: Renderer["gl"];
   private program: Program;
   private geometry: Geometry;
-  private textures = new Map<string, Texture>();
+  private textures = new Map<string, TexEntry>();
   readonly canvas: HTMLCanvasElement;
 
   constructor(container: HTMLElement) {
@@ -126,45 +146,98 @@ export class WorksRenderer {
     this.program.uniforms.uViewport.value = [w, h];
   }
 
-  private textureFor(work: Work, periodIndex: number, seed: number) {
-    let t = this.textures.get(work.id);
-    if (t) return t;
-    t = new Texture(this.gl, {
-      image: placeholderCanvas(work, periodIndex, seed),
-      generateMipmaps: false,
-      minFilter: this.gl.LINEAR,
-    });
-    this.textures.set(work.id, t);
-    if (work.image?.url) {
-      const img = new Image();
-      img.crossOrigin = "anonymous";
-      img.decoding = "async";
-      img.onload = () => {
-        t!.image = img;
-      };
-      img.src = work.image.url;
-    }
-    return t;
+  /** Height (in device pixels) of the copies requested from the image CDN. */
+  private imageHeight = 300;
+
+  /** Pick the image size from the row height on screen, in a few steps so the CDN can cache them. */
+  setRowHeight(cssPx: number) {
+    const need = cssPx * Math.min(window.devicePixelRatio || 1, 2);
+    this.imageHeight = [120, 200, 300, 400, 600].find((h) => h >= need) ?? 600;
   }
 
-  render(placed: Placed[], periodIndexOf: (id: string) => number, state: DrawState) {
+  private entry(work: Work, periodIndex: number, seed: number): TexEntry {
+    let e = this.textures.get(work.id);
+    if (e) return e;
+    const gl = this.gl;
+    // until the real image arrives: a light grey tile, swapped for its blurred preview once decoded
+    const base = work.image ? solidCanvas("#ececec") : placeholderCanvas(work, periodIndex, seed);
+    const entry: TexEntry = {
+      base: new Texture(gl, { image: base, generateMipmaps: false, minFilter: gl.LINEAR }),
+      full: null,
+      loadedAt: 0,
+      requested: false,
+    };
+    if (work.image?.lqip) {
+      const img = new Image();
+      img.onload = () => {
+        entry.base.image = img;
+        this.onImageLoad?.();
+      };
+      img.src = work.image.lqip;
+    }
+    this.textures.set(work.id, entry);
+    return entry;
+  }
+
+  /** Start downloading an image (once). Called for works on screen and just outside it. */
+  private request(work: Work, e: TexEntry) {
+    if (e.requested || !work.image?.url) return;
+    e.requested = true;
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.decoding = "async";
+    img.onload = () => {
+      const gl = this.gl;
+      e.full = new Texture(gl, { image: img, generateMipmaps: false, minFilter: gl.LINEAR });
+      e.loadedAt = performance.now();
+      this.onImageLoad?.();
+    };
+    img.src = `${work.image.url}?h=${this.imageHeight}&auto=format&q=80`;
+  }
+
+  /** Called when an image finished loading, so the scene can be redrawn. */
+  onImageLoad?: () => void;
+
+  /** Ask for the images of works that will soon scroll into view. */
+  preload(placed: Placed[], periodIndexOf: (id: string) => number) {
+    for (const p of placed) {
+      if (p.item.kind !== "work") continue;
+      const { work, period, index } = p.item;
+      this.request(work, this.entry(work, periodIndexOf(period.id), index));
+    }
+  }
+
+  /** Draws only the works that are on screen. Returns true while an image is still fading in. */
+  render(placed: Placed[], periodIndexOf: (id: string) => number, state: DrawState): boolean {
     const gl = this.gl;
     gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
     gl.clear(gl.COLOR_BUFFER_BIT);
     const u = this.program.uniforms;
+    const now = performance.now();
+    let fading = false;
+    const draw = (tex: Texture, alpha: number) => {
+      u.tMap.value = tex;
+      u.uAlpha.value = alpha;
+      this.program.use();
+      this.geometry.draw({ program: this.program, mode: gl.TRIANGLES });
+    };
     for (const p of placed) {
       if (p.item.kind !== "work") continue;
       const { work, period, index } = p.item;
-      u.tMap.value = this.textureFor(work, periodIndexOf(period.id), index);
+      const e = this.entry(work, periodIndexOf(period.id), index);
+      this.request(work, e);
       // snap to whole pixels so neighbouring works meet without hairline gaps
       const x0 = Math.round(p.x);
       const x1 = Math.round(p.x + p.w);
       u.uRect.value = [x0, Math.round(p.y), x1 - x0, Math.round(p.h)];
       u.uGray.value = state.gray(p);
-      u.uAlpha.value = state.alpha(p);
-      this.program.use();
-      this.geometry.draw({ program: this.program, mode: gl.TRIANGLES });
+      const a = state.alpha(p);
+      const t = e.full ? Math.min(1, (now - e.loadedAt) / FADE_MS) : 0;
+      if (t < 1) draw(e.base, a);
+      if (e.full && t > 0) draw(e.full, a * t * t * (3 - 2 * t));
+      if (e.full && t < 1) fading = true;
     }
+    return fading;
   }
 
   destroy() {

@@ -10,7 +10,7 @@ const query = /* groq */ `{
     "id": _id, number, title, years,
     "works": artworks[defined(asset)] {
       "id": _key, title, year,
-      "image": asset-> { url, originalFilename, "width": metadata.dimensions.width, "height": metadata.dimensions.height }
+      "image": asset-> { url, originalFilename, "lqip": metadata.lqip, "width": metadata.dimensions.width, "height": metadata.dimensions.height }
     }
   },
   "portrait": *[_id == "settings"][0].portrait.asset-> { url, "width": metadata.dimensions.width, "height": metadata.dimensions.height }
@@ -20,7 +20,7 @@ type RawWork = {
   id: string;
   title: string | null;
   year: string | null;
-  image: { url: string; originalFilename?: string; width: number; height: number } | null;
+  image: { url: string; originalFilename?: string; lqip?: string; width: number; height: number } | null;
 };
 type Raw = {
   periods: { id: string; number: number; title: string | null; years: string | null; works: RawWork[] | null }[];
@@ -58,7 +58,7 @@ export async function getSiteContent(): Promise<SiteContent> {
         title: w.title?.trim() || fromFilename(w.image!.originalFilename) || "Untitled",
         year: w.year ?? null,
         aspect: w.image!.width / w.image!.height,
-        image: { url: `${w.image!.url}?h=400&fm=webp&q=80`, width: w.image!.width, height: w.image!.height },
+        image: { url: w.image!.url, width: w.image!.width, height: w.image!.height, lqip: w.image!.lqip ?? null },
       }));
     const placeholder = seedPeriods.find((sp) => sp.number === p.number);
     return {

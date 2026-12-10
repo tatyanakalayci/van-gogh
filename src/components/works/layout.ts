@@ -82,6 +82,8 @@ export function placeItems(
   viewW: number,
   viewH: number,
   offsetOf: (rank: number) => number,
+  /** also include items this many CSS px beyond the screen edges (for preloading) */
+  margin = 0,
 ): Placed[] {
   const { s, rowH, pitch, centerY, above, count } = rowRange(viewW, viewH);
   const L = strip.length;
@@ -89,7 +91,7 @@ export function placeItems(
   for (let rank = 0; rank < count; rank++) {
     const row = rank - above;
     const y = centerY + row * pitch;
-    if (y > viewH || y + rowH < 0) continue;
+    if (y > viewH + margin || y + rowH < -margin) continue;
     const offset = offsetOf(rank);
     for (const item of strip.items) {
       let rel = (item.x - (offset + row * DESIGN_WIDTH)) % L;
@@ -97,7 +99,7 @@ export function placeItems(
       for (const r of [rel, rel - L]) {
         const sx = r * s;
         const sw = item.w * s;
-        if (sx < viewW && sx + sw > 0) {
+        if (sx < viewW + margin && sx + sw > -margin) {
           out.push({ item, x: sx, y, w: sw, h: rowH, row });
         }
       }
