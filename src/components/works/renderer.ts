@@ -230,6 +230,7 @@ export class WorksRenderer {
     const u = this.program.uniforms;
     const now = performance.now();
     let fading = false;
+    const overlap = 0.5 / Math.min(window.devicePixelRatio || 1, 2);
     for (let i = 0; i < WorksRenderer.UPLOADS_PER_FRAME && this.ready.length; i++) this.ready.shift()!();
     if (this.ready.length) fading = true; // keep drawing until the queue is empty
     const draw = (tex: Texture, alpha: number) => {
@@ -243,10 +244,9 @@ export class WorksRenderer {
       const { work, period, index } = p.item;
       const e = this.entry(work, periodIndexOf(period.id), index);
       this.request(work, e);
-      // snap to whole pixels so neighbouring works meet without hairline gaps
-      const x0 = Math.round(p.x);
-      const x1 = Math.round(p.x + p.w);
-      u.uRect.value = [x0, Math.round(p.y), x1 - x0, Math.round(p.h)];
+      // sub-pixel positions so slow motion glides instead of stepping pixel by pixel;
+      // a hair of overlap (half a device pixel) keeps neighbours from showing a seam
+      u.uRect.value = [p.x, p.y, p.w + overlap, p.h];
       u.uGray.value = state.gray(p);
       const a = state.alpha(p);
       const t = e.full ? Math.min(1, (now - e.loadedAt) / FADE_MS) : 0;
