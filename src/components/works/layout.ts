@@ -51,6 +51,9 @@ export type Placed = {
   w: number;
   h: number;
   row: number;
+  /** 0 = colour, 1 = black and white */
+  gray?: number;
+  alpha?: number;
 };
 
 /**

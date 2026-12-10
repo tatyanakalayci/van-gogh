@@ -2,15 +2,41 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { ImageAsset, Period } from "@/content/types";
-import { buildStrip, initialOffset, placeItems, rowRange, DESIGN_WIDTH, type Placed } from "./layout";
+import {
+  buildStrip,
+  initialOffset,
+  placeItems,
+  rowRange,
+  DESIGN_WIDTH,
+  PLATE_WIDTH,
+  ROW_HEIGHT,
+  type Placed,
+} from "./layout";
 import { WorksRenderer } from "./renderer";
+import {
+  buildCarousel,
+  centreNear,
+  easeInOut,
+  locate,
+  mod,
+  nearestIndex,
+  smoothstep,
+  stageHeight,
+  stripAnchor,
+  stripLength,
+  STAGE_TOP,
+  STRIP_K,
+  type BigItem,
+  type Carousel,
+} from "./zoom";
 import styles from "./WorksMode.module.css";
 
 type Props = {
   periods: Period[];
   portrait?: ImageAsset | null;
   onSwitchMode?: () => void;
-  onOpenPeriod?: (periodId: string, workId?: string) => void;
+  /** "Read chapter" under the zoomed works */
+  onOpenBiography?: (periodId: string) => void;
 };
 
 /** Default portrait (Self-Portrait with Straw Hat) used until one is set in the admin. */
@@ -26,21 +52,41 @@ const DRAG_SPEED = 1.4;
  */
 const EASE_HEAD = 0.085;
 const EASE_TAIL = 0.04;
+/** zoomed ribbon: how quickly it glides to the scroll position */
+const EASE_BIG = 0.1;
+const OPEN_MS = 1100;
+const CLOSE_MS = 900;
+/** after the last wheel tick, settle on the nearest work */
+const SNAP_DELAY = 160;
 
-export default function WorksMode({ periods, portrait, onSwitchMode, onOpenPeriod }: Props) {
+type Mode = "works" | "opening" | "zoom" | "closing";
+
+/** Sizes of the big copies, in steps so the CDN can cache them. */
+const BIG_SIZES = [600, 800, 1000, 1200, 1600, 2000];
+
+const captionOf = (b: BigItem) => {
+  if (!b.work) return "";
+  const { title, year } = b.work;
+  return year && !title.includes(year) ? `${title}, ${year}` : title;
+};
+
+export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiography }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
+  const zoomRef = useRef<HTMLDivElement>(null);
   const [toast, setToast] = useState<string | null>(null);
-  const callbacks = useRef({ onSwitchMode, onOpenPeriod });
+  const callbacks = useRef({ onSwitchMode, onOpenBiography });
   useEffect(() => {
-    callbacks.current = { onSwitchMode, onOpenPeriod };
-  }, [onSwitchMode, onOpenPeriod]);
+    callbacks.current = { onSwitchMode, onOpenBiography };
+  }, [onSwitchMode, onOpenBiography]);
 
   useEffect(() => {
     const root = rootRef.current!;
     const overlay = overlayRef.current!;
+    const zoom = zoomRef.current!;
     const strip = buildStrip(periods);
     const periodIndex = new Map(periods.map((p, i) => [p.id, i]));
+    const periodOf = (id: string) => periodIndex.get(id) ?? 0;
     const renderer = new WorksRenderer(root);
     root.insertBefore(renderer.canvas, overlay);
 
@@ -55,11 +101,29 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenPerio
     let raf = 0;
     let dirty = true;
 
+    // ---- zoomed works state
+    let mode: Mode = "works";
+    let modeStart = 0;
+    let e = 0; // 0 = rows, 1 = zoomed
+    let zoomRow = 0; // row (relative to the middle one) that becomes the strip
+    let startX = 0; // where the anchor of that row sat on screen when the zoom began
+    let startY = 0;
+    let car: Carousel = buildCarousel(strip, stageHeight(viewW, viewH));
+    let pos = 0; // position along the big ribbon (design units)
+    let posTarget = 0;
+    let snapTimer = 0;
+
     const resize = () => {
       viewW = root.clientWidth;
       viewH = root.clientHeight;
       renderer.resize(viewW, viewH);
       renderer.setRowHeight(rowRange(viewW, viewH).rowH);
+      // keep the same work in the centre when the ribbon is rebuilt for the new size
+      const { i, f } = locate(car, pos);
+      car = buildCarousel(strip, stageHeight(viewW, viewH));
+      const next = car.items[(i + 1) % car.items.length];
+      const span = (i + 1 < car.items.length ? next.c : car.length) - car.items[i].c;
+      pos = posTarget = car.items[i].c + f * span;
       dirty = true;
     };
     resize();
@@ -104,6 +168,7 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenPerio
     const updateOverlay = () => {
       const s = viewW / DESIGN_WIDTH;
       overlay.style.setProperty("--s", String(s));
+      zoom.style.setProperty("--s", String(s));
       let li = 0;
       let pi = 0;
       for (const p of placed) {
@@ -113,6 +178,7 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenPerio
           el.style.transform = `translate3d(${p.x}px, ${p.y}px, 0)`;
           el.style.width = `${p.w}px`;
           el.style.height = `${p.h}px`;
+          el.style.opacity = String(p.alpha ?? 1);
           if (el.dataset.period !== p.item.period.id) {
             el.dataset.period = p.item.period.id;
             el.textContent = `${p.item.period.numeral}.`;
@@ -123,14 +189,211 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenPerio
           el.style.transform = `translate3d(${p.x}px, ${p.y}px, 0)`;
           el.style.width = `${p.w}px`;
           el.style.height = `${p.h}px`;
+          el.style.opacity = String(p.alpha ?? 1);
+          el.style.pointerEvents = mode === "works" ? "" : "none";
         }
       }
       for (let i = li; i < labelPool.length; i++) labelPool[i].style.display = "none";
       for (let i = pi; i < platePool.length; i++) platePool[i].style.display = "none";
     };
 
+    // ---- the zoomed layer: big works, captions, collapse (HTML, pooled)
+    zoom.innerHTML = `
+      <button class="${styles.collapse}" data-action="collapse">Collapse</button>
+      <div class="${styles.ribbon}"></div>
+      <div class="${styles.caption}"></div>
+      <div class="${styles.bottom}">
+        <button class="${styles.read}" data-action="read"></button>
+        <div class="${styles.chapter}"><div class="${styles.dates}"></div><div class="${styles.chapterTitle}"></div></div>
+        <div class="${styles.minutes}"></div>
+      </div>`;
+    const ribbon = zoom.querySelector<HTMLElement>(`.${styles.ribbon}`)!;
+    const caption = zoom.querySelector<HTMLElement>(`.${styles.caption}`)!;
+    const readEl = zoom.querySelector<HTMLElement>(`.${styles.read}`)!;
+    const datesEl = zoom.querySelector<HTMLElement>(`.${styles.dates}`)!;
+    const chapterTitleEl = zoom.querySelector<HTMLElement>(`.${styles.chapterTitle}`)!;
+    const minutesEl = zoom.querySelector<HTMLElement>(`.${styles.minutes}`)!;
+    const bigEls = new Map<number, HTMLElement>();
+    let bigSize = 0;
+    let shownCaption = -1;
+    let shownPeriod = "";
+
+    const makeBig = (b: BigItem, index: number) => {
+      const el = document.createElement("div");
+      el.dataset.index = String(index);
+      if (b.kind === "title") {
+        el.className = `${styles.big} ${styles.titleCard}`;
+        el.innerHTML = `<div class="${styles.cardNumeral}"></div><div class="${styles.cardTitle}"></div><div class="${styles.cardYears}"></div>`;
+        el.children[0].textContent = `${b.period.numeral}.`;
+        el.children[1].textContent = b.period.title;
+        el.children[2].textContent = b.period.years;
+      } else if (b.work?.image) {
+        el.className = styles.big;
+        const { url, lqip } = b.work.image;
+        // the copy the rows already loaded shows at once; the sharp one fades in over it
+        el.style.backgroundImage = [`url("${renderer.thumbUrl(url)}")`, lqip ? `url("${lqip}")` : ""]
+          .filter(Boolean)
+          .join(", ");
+        const img = document.createElement("img");
+        img.alt = captionOf(b);
+        img.decoding = "async";
+        img.draggable = false;
+        img.onload = () => img.classList.add(styles.loaded);
+        img.src = `${url}?h=${bigSize}&auto=format&q=82`;
+        el.appendChild(img);
+      } else {
+        el.className = `${styles.big} ${styles.placeholder}`;
+        el.textContent = captionOf(b);
+      }
+      ribbon.appendChild(el);
+      return el;
+    };
+
+    const updateZoom = () => {
+      const s = viewW / DESIGN_WIDTH;
+      const op = smoothstep(0.45, 1, e);
+      zoom.style.opacity = String(op);
+      zoom.style.visibility = e > 0 ? "visible" : "hidden";
+      zoom.style.pointerEvents = mode === "zoom" ? "auto" : "none";
+      if (e <= 0) {
+        for (const el of bigEls.values()) el.remove();
+        bigEls.clear();
+        return;
+      }
+      const stageH = stageHeight(viewW, viewH);
+      zoom.style.setProperty("--stage-top", `${STAGE_TOP * s}px`);
+      zoom.style.setProperty("--stage-h", `${stageH * s}px`);
+      const size = BIG_SIZES.find((h) => h >= stageH * s * Math.min(window.devicePixelRatio || 1, 2)) ?? 2000;
+      if (size !== bigSize) {
+        bigSize = size;
+        for (const el of bigEls.values()) el.remove();
+        bigEls.clear();
+      }
+      // big works on screen, and the next ones half a screen away (so they are loaded in time)
+      const n = car.items.length;
+      const centre = nearestIndex(car, pos);
+      const keep = new Set<number>();
+      const lift = (1 - op) * 40 * s;
+      for (const dir of [0, 1, -1]) {
+        for (let step = dir === 0 ? 0 : 1; step < n; step++) {
+          const i = mod(centre + dir * step, n);
+          const b = car.items[i];
+          const x = viewW / 2 + (centreNear(car, i, pos) - pos) * s - (b.w * s) / 2;
+          if (x > viewW * 1.5 || x + b.w * s < -viewW * 0.5) break;
+          if (keep.has(i)) break;
+          keep.add(i);
+          const el = bigEls.get(i) ?? makeBig(b, i);
+          bigEls.set(i, el);
+          el.style.width = `${b.w * s}px`;
+          el.style.transform = `translate3d(${x}px, ${lift}px, 0)`;
+          if (dir === 0) break;
+        }
+      }
+      for (const [i, el] of bigEls) {
+        if (!keep.has(i)) {
+          el.remove();
+          bigEls.delete(i);
+        }
+      }
+      // caption of the work in the centre, fading out between works
+      const { i, f } = locate(car, pos);
+      const near = f < 0.5 ? i : (i + 1) % n;
+      if (near !== shownCaption) {
+        shownCaption = near;
+        caption.textContent = captionOf(car.items[near]);
+      }
+      caption.style.opacity = String(1 - smoothstep(0.08, 0.35, Math.min(f, 1 - f)));
+      // biography line for the period in the centre
+      const period = car.items[near].period;
+      if (period.id !== shownPeriod) {
+        shownPeriod = period.id;
+        readEl.innerHTML = `Read chapter ${period.numeral}. <span aria-hidden="true">↓</span>`;
+        datesEl.textContent = `[ ${period.chapter?.dates || period.years} ]`;
+        chapterTitleEl.textContent = period.chapter?.title || period.title;
+        minutesEl.textContent = period.readMinutes ? `${period.readMinutes} min` : "";
+      }
+    };
+
+    /** Rows for the current state: plain rows, or rows parting while one turns into the strip. */
+    const layout = (margin = 0): Placed[] => {
+      if (e <= 0) return placeItems(strip, viewW, viewH, offsetOf, margin);
+      const s = viewW / DESIGN_WIDTH;
+      const out: Placed[] = [];
+      const k = 1 + (STRIP_K - 1) * e;
+      // the other rows slide away, up and down
+      if (e < 1) {
+        for (const p of placeItems(strip, viewW, viewH, offsetOf, margin)) {
+          if (p.row === zoomRow) continue;
+          // rows part like a fan opening: the further from the clicked row, the further they go
+          const y = p.y + (p.y - startY) * 1.6 * e + (p.row < zoomRow ? -1 : 1) * e * p.h;
+          if (y > viewH + margin || y + p.h < -margin) continue;
+          out.push({ ...p, y, alpha: 1 - smoothstep(0.35, 0.9, e) });
+        }
+      }
+      // the clicked row becomes the strip at the top
+      const { anchor, i, f } = stripAnchor(car, strip, pos);
+      const L = stripLength(strip, e);
+      const X = startX + (viewW / 2 - startX) * e;
+      const y = startY * (1 - e);
+      const h = ROW_HEIGHT * s * k;
+      const n = car.items.length;
+      for (const item of strip.items) {
+        const w = item.kind === "plate" ? PLATE_WIDTH * (1 - e) : item.w;
+        if (w < 0.5) continue;
+        const rel = mod(item.x - anchor, L);
+        for (const r of [rel, rel - L]) {
+          const sx = X + r * s * k;
+          const sw = w * s * k;
+          if (sx > viewW + margin || sx + sw < -margin) continue;
+          let gray = 0;
+          let alpha = 1;
+          if (item.kind === "work") {
+            const idx = car.indexOf.get(item);
+            const colour = idx === i ? 1 - f : idx === (i + 1) % n ? f : 0;
+            gray = e * (1 - colour);
+          } else if (item.kind === "plate") alpha = 1 - e;
+          out.push({ item, x: sx, y, w: sw, h, row: zoomRow, gray, alpha });
+        }
+      }
+      return out;
+    };
+
     const hitTest = (x: number, y: number) =>
-      placed.find((p) => x >= p.x && x < p.x + p.w && y >= p.y && y < p.y + p.h) ?? null;
+      placed.find((p) => (p.alpha ?? 1) > 0.5 && x >= p.x && x < p.x + p.w && y >= p.y && y < p.y + p.h) ?? null;
+
+    // ---- opening and closing the zoomed works
+    const open = (hit: Placed) => {
+      if (mode !== "works" || (hit.item.kind !== "work" && hit.item.kind !== "label")) return;
+      const idx = car.indexOf.get(hit.item);
+      if (idx === undefined) return;
+      zoomRow = hit.row;
+      startX = hit.x + hit.w / 2;
+      startY = hit.y;
+      pos = posTarget = car.items[idx].c;
+      mode = "opening";
+      modeStart = performance.now();
+      dirty = true;
+    };
+    const collapse = () => {
+      if (mode !== "zoom") return;
+      // bring the rows back so the work now in the centre sits in the middle of the screen
+      const { anchor } = stripAnchor(car, strip, pos);
+      const want = anchor - DESIGN_WIDTH / 2;
+      target = want + Math.round((target - want) / strip.length) * strip.length;
+      for (let r = 0; r < rowOffsets.length; r++) rowOffsets[r] = target;
+      const { centerY } = rowRange(viewW, viewH);
+      zoomRow = 0;
+      startX = viewW / 2;
+      startY = centerY;
+      mode = "closing";
+      modeStart = performance.now();
+      dirty = true;
+    };
+    const goTo = (i: number) => {
+      posTarget = centreNear(car, i, posTarget);
+      dirty = true;
+    };
+    const snap = () => goTo(nearestIndex(car, posTarget));
 
     let last = performance.now();
     let lastPreload = -Infinity;
@@ -152,89 +415,137 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenPerio
         }
         dirty = true;
       }
+      if (mode === "opening" || mode === "closing") {
+        const t = Math.min(1, (now - modeStart) / (mode === "opening" ? OPEN_MS : CLOSE_MS));
+        e = mode === "opening" ? easeInOut(t) : 1 - easeInOut(t);
+        if (t >= 1) mode = mode === "opening" ? "zoom" : "works";
+        dirty = true;
+      }
+      if (pos !== posTarget) {
+        const d = posTarget - pos;
+        pos = Math.abs(d) < 0.05 ? posTarget : pos + d * (1 - Math.pow(1 - EASE_BIG, dt));
+        dirty = true;
+      }
       if (!dirty) return;
       dirty = false;
-      placed = placeItems(strip, viewW, viewH, offsetOf);
+      placed = layout();
       if (pointer) {
         const h = hitTest(pointer.x, pointer.y);
         root.style.cursor = h && h.item.kind !== "plate" ? "pointer" : "";
       }
-      const periodOf = (id: string) => periodIndex.get(id) ?? 0;
-      const fading = renderer.render(placed, periodOf, {
-        gray: () => 0,
-        alpha: () => 1,
-      });
-      if (fading) dirty = true;
+      if (renderer.render(placed, periodOf)) dirty = true;
       // start loading what is about to scroll in: half a screen beyond each edge
       if (now - lastPreload > 200) {
         lastPreload = now;
-        renderer.preload(placeItems(strip, viewW, viewH, offsetOf, viewW / 2), periodOf);
+        renderer.preload(layout(viewW / 2), periodOf);
       }
       updateOverlay();
+      updateZoom();
     };
     raf = requestAnimationFrame(frame);
 
     // ---- input: wheel / trackpad, touch & mouse drag, keyboard
     const toDesign = (px: number) => px / (viewW / DESIGN_WIDTH);
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-      const unit = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? viewH : 1;
-      target += toDesign(d * unit * WHEEL_SPEED);
+    const onWheel = (ev: WheelEvent) => {
+      ev.preventDefault();
+      const d = Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.deltaY;
+      const unit = ev.deltaMode === 1 ? 40 : ev.deltaMode === 2 ? viewH : 1;
+      if (mode === "works") target += toDesign(d * unit * WHEEL_SPEED);
+      else if (mode === "zoom") {
+        posTarget += toDesign(d * unit * WHEEL_SPEED);
+        dirty = true;
+        clearTimeout(snapTimer);
+        snapTimer = window.setTimeout(snap, SNAP_DELAY);
+      }
     };
-    let drag: { x: number; y: number; start: number; moved: boolean; id: number } | null = null;
-    const onDown = (e: PointerEvent) => {
-      if ((e.target as HTMLElement).closest("a")) return;
-      drag = { x: e.clientX, y: e.clientY, start: target, moved: false, id: e.pointerId };
+    let drag: { x: number; y: number; start: number; moved: boolean; id: number; index: number } | null = null;
+    const onDown = (ev: PointerEvent) => {
+      if ((ev.target as HTMLElement).closest("a")) return;
+      const start = mode === "zoom" ? posTarget : target;
+      drag = { x: ev.clientX, y: ev.clientY, start, moved: false, id: ev.pointerId, index: nearestIndex(car, posTarget) };
     };
-    const onMove = (e: PointerEvent) => {
+    const onMove = (ev: PointerEvent) => {
       const r = root.getBoundingClientRect();
-      pointer = { x: e.clientX - r.left, y: e.clientY - r.top };
+      pointer = { x: ev.clientX - r.left, y: ev.clientY - r.top };
       dirty = true;
-      if (!drag || drag.id !== e.pointerId) return;
-      const dx = e.clientX - drag.x;
-      const dy = e.clientY - drag.y;
+      if (!drag || drag.id !== ev.pointerId) return;
+      const dx = ev.clientX - drag.x;
+      const dy = ev.clientY - drag.y;
       if (!drag.moved && Math.hypot(dx, dy) > 6) {
         drag.moved = true;
-        root.setPointerCapture(e.pointerId);
+        root.setPointerCapture(ev.pointerId);
       }
-      if (drag.moved) {
+      if (!drag.moved) return;
+      if (mode === "works") {
         const d = Math.abs(dx) > Math.abs(dy) ? -dx : -dy;
         target = drag.start + toDesign(d * DRAG_SPEED);
+      } else if (mode === "zoom") {
+        posTarget = drag.start - toDesign(dx);
       }
     };
-    const onUp = (e: PointerEvent) => {
-      const wasDrag = drag?.moved;
+    const onUp = (ev: PointerEvent) => {
+      const d = drag;
       drag = null;
-      if (wasDrag) return;
-      const r = root.getBoundingClientRect();
-      const hit = hitTest(e.clientX - r.left, e.clientY - r.top);
-      if (!hit) return;
-      const el = e.target as HTMLElement;
+      if (d?.moved) {
+        if (mode === "zoom") {
+          // a short flick still moves on to the next work
+          const i = nearestIndex(car, posTarget);
+          const dx = ev.clientX - d.x;
+          if (i === d.index && Math.abs(dx) > 40) goTo(mod(i + (dx < 0 ? 1 : -1), car.items.length));
+          else goTo(i);
+        }
+        return;
+      }
+      const el = ev.target as HTMLElement;
       if (el.closest("a")) return;
+      const r = root.getBoundingClientRect();
+      const x = ev.clientX - r.left;
+      const y = ev.clientY - r.top;
+      if (mode === "zoom") {
+        const action = el.closest<HTMLElement>("[data-action]")?.dataset.action;
+        if (action === "collapse") return collapse();
+        if (action === "read") {
+          const period = car.items[nearestIndex(car, posTarget)].period;
+          if (callbacks.current.onOpenBiography) callbacks.current.onOpenBiography(period.id);
+          else setToast("Biography mode is the next step");
+          return;
+        }
+        const big = el.closest<HTMLElement>("[data-index]");
+        if (big) return goTo(Number(big.dataset.index));
+        const hit = hitTest(x, y);
+        const idx = hit ? car.indexOf.get(hit.item) : undefined;
+        if (idx !== undefined) goTo(idx);
+        return;
+      }
+      if (mode !== "works") return;
+      const hit = hitTest(x, y);
+      if (!hit) return;
       if (hit.item.kind === "plate") {
         if (el.closest("button")) {
           if (callbacks.current.onSwitchMode) callbacks.current.onSwitchMode();
           else setToast("Biography mode is the next step");
         }
-      } else if (hit.item.kind === "work") {
-        if (callbacks.current.onOpenPeriod) callbacks.current.onOpenPeriod(hit.item.period.id, hit.item.work.id);
-        else setToast(`${hit.item.work.title} · period ${hit.item.period.numeral}`);
-      } else if (hit.item.kind === "label") {
-        if (callbacks.current.onOpenPeriod) callbacks.current.onOpenPeriod(hit.item.period.id);
-        else setToast(`Period ${hit.item.period.numeral} · ${hit.item.period.years}`);
-      }
+      } else open(hit);
     };
     const onLeave = () => {
       pointer = null;
       root.style.cursor = "";
       dirty = true;
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "ArrowRight" || e.key === "ArrowDown") target += DESIGN_WIDTH / 4;
-      if (e.key === "ArrowLeft" || e.key === "ArrowUp") target -= DESIGN_WIDTH / 4;
-      if (e.key === "PageDown" || e.key === " ") target += DESIGN_WIDTH;
-      if (e.key === "PageUp") target -= DESIGN_WIDTH;
+    const onKey = (ev: KeyboardEvent) => {
+      if (mode === "zoom") {
+        const i = nearestIndex(car, posTarget);
+        const n = car.items.length;
+        if (ev.key === "ArrowRight" || ev.key === "ArrowDown") goTo(mod(i + 1, n));
+        if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") goTo(mod(i - 1, n));
+        if (ev.key === "Escape") collapse();
+        return;
+      }
+      if (mode !== "works") return;
+      if (ev.key === "ArrowRight" || ev.key === "ArrowDown") target += DESIGN_WIDTH / 4;
+      if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") target -= DESIGN_WIDTH / 4;
+      if (ev.key === "PageDown" || ev.key === " ") target += DESIGN_WIDTH;
+      if (ev.key === "PageUp") target -= DESIGN_WIDTH;
     };
 
     root.addEventListener("wheel", onWheel, { passive: false });
@@ -247,6 +558,7 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenPerio
 
     return () => {
       cancelAnimationFrame(raf);
+      clearTimeout(snapTimer);
       ro.disconnect();
       root.removeEventListener("wheel", onWheel);
       root.removeEventListener("pointerdown", onDown);
@@ -256,6 +568,7 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenPerio
       root.removeEventListener("pointerleave", onLeave);
       window.removeEventListener("keydown", onKey);
       overlay.replaceChildren();
+      zoom.replaceChildren();
       renderer.destroy();
     };
   }, [periods, portrait]);
@@ -269,6 +582,7 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenPerio
   return (
     <div ref={rootRef} className={styles.root}>
       <div ref={overlayRef} className={styles.overlay} />
+      <div ref={zoomRef} className={styles.zoom} />
       {toast && <div className={styles.toast}>{toast}</div>}
     </div>
   );

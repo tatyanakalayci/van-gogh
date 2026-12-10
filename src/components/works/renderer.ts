@@ -93,12 +93,6 @@ function solidCanvas(color: string) {
   return c;
 }
 
-export type DrawState = {
-  /** 0 = full colour, 1 = black and white */
-  gray: (p: Placed) => number;
-  alpha: (p: Placed) => number;
-};
-
 export class WorksRenderer {
   private renderer: Renderer;
   private gl: Renderer["gl"];
@@ -188,7 +182,7 @@ export class WorksRenderer {
     e.requested = true;
     const img = new Image();
     img.crossOrigin = "anonymous";
-    img.src = `${work.image.url}?h=${this.imageHeight}&auto=format&q=80`;
+    img.src = this.thumbUrl(work.image.url);
     // decode off the main thread first, so the GPU upload later doesn't have to
     img.decode().then(
       () =>
@@ -210,6 +204,11 @@ export class WorksRenderer {
   }
   private static UPLOADS_PER_FRAME = 2;
 
+  /** The copy of an image the rows use: already in the browser cache once a row has shown it. */
+  thumbUrl(url: string) {
+    return `${url}?h=${this.imageHeight}&auto=format&q=80`;
+  }
+
   /** Called when an image finished loading, so the scene can be redrawn. */
   onImageLoad?: () => void;
 
@@ -223,7 +222,7 @@ export class WorksRenderer {
   }
 
   /** Draws only the works that are on screen. Returns true while an image is still fading in. */
-  render(placed: Placed[], periodIndexOf: (id: string) => number, state: DrawState): boolean {
+  render(placed: Placed[], periodIndexOf: (id: string) => number): boolean {
     const gl = this.gl;
     gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
     gl.clear(gl.COLOR_BUFFER_BIT);
@@ -247,8 +246,9 @@ export class WorksRenderer {
       // sub-pixel positions so slow motion glides instead of stepping pixel by pixel;
       // a hair of overlap (half a device pixel) keeps neighbours from showing a seam
       u.uRect.value = [p.x, p.y, p.w + overlap, p.h];
-      u.uGray.value = state.gray(p);
-      const a = state.alpha(p);
+      u.uGray.value = p.gray ?? 0;
+      const a = p.alpha ?? 1;
+      if (a <= 0.001) continue;
       const t = e.full ? Math.min(1, (now - e.loadedAt) / FADE_MS) : 0;
       if (t < 1) draw(e.base, a);
       if (e.full && t > 0) draw(e.full, a * t * t * (3 - 2 * t));

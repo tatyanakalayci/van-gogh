@@ -23,6 +23,10 @@ export type Period = {
   years: string;
   title: string;
   works: Work[];
+  /** first biography chapter of the period, shown under the zoomed works */
+  chapter?: { title: string; dates: string } | null;
+  /** reading time of the period's biography, in minutes (0 when there is no text yet) */
+  readMinutes?: number;
 };
 
 export type SiteContent = {

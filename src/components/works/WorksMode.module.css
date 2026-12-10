@@ -127,3 +127,151 @@
   font-size: 15px;
   pointer-events: none;
 }
+
+/* ---- zoomed works: big ribbon in the middle, strip at the top (drawn in WebGL) */
+.zoom {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+  --s: 1;
+  --stage-top: 200px;
+  --stage-h: 680px;
+  --fs-caps: max(9px, calc(14px * var(--s)));
+  --fs-text: max(14px, calc(20px * var(--s)));
+}
+
+.ribbon {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: var(--stage-top);
+  height: var(--stage-h);
+}
+
+.big {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 100%;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  will-change: transform;
+  cursor: pointer;
+}
+
+.big img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  transition: opacity 0.4s ease;
+  -webkit-user-drag: none;
+}
+
+.big img.loaded {
+  opacity: 1;
+}
+
+.placeholder {
+  background: #d9d6cf;
+  display: flex;
+  align-items: flex-end;
+  padding: 16px;
+  font-style: italic;
+  font-size: var(--fs-text);
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.titleCard {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  cursor: default;
+}
+
+.cardNumeral,
+.cardYears {
+  font-size: max(18px, calc(36px * var(--s)));
+  line-height: 1.2;
+}
+
+.cardTitle {
+  font-size: max(30px, calc(72px * var(--s)));
+  line-height: 1.1;
+  margin: calc(28px * var(--s)) 0 calc(36px * var(--s));
+}
+
+.collapse,
+.read {
+  font-size: var(--fs-caps);
+  line-height: calc(18 / 14);
+  letter-spacing: 0.27em;
+  text-transform: uppercase;
+  padding: 0;
+}
+
+.collapse {
+  position: absolute;
+  left: 50%;
+  top: calc(128px * var(--s));
+  transform: translate(-50%, -50%);
+}
+
+.collapse:hover,
+.read:hover {
+  text-decoration: underline;
+}
+
+.caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(var(--stage-top) + var(--stage-h) + 45px * var(--s));
+  transform: translateY(-50%);
+  text-align: center;
+  font-size: var(--fs-text);
+  line-height: 1.2;
+}
+
+.bottom {
+  position: absolute;
+  left: calc(277px * var(--s));
+  right: calc(277px * var(--s));
+  bottom: calc(26px * var(--s));
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: end;
+  color: #8c8c8c;
+  font-size: var(--fs-text);
+  line-height: 1.6;
+}
+
+.read {
+  justify-self: start;
+  color: inherit;
+  margin-bottom: 0.4em;
+}
+
+.read span {
+  margin-left: 1.2em;
+  letter-spacing: 0;
+}
+
+.chapter {
+  text-align: center;
+}
+
+.minutes {
+  justify-self: end;
+}
+
+.dates {
+  font-size: max(12px, calc(18px * var(--s)));
+}
+
+.chapterTitle {
+  white-space: nowrap;
+}

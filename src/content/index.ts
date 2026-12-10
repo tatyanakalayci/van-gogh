@@ -8,6 +8,7 @@ const ROMAN = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", 
 const query = /* groq */ `{
   "periods": *[_type == "period" && defined(number)] | order(number asc) {
     "id": _id, number, title, years,
+    "chapters": chapters[] { title, dates, "text": pt::text(body) },
     "works": artworks[defined(asset)] {
       "id": _key, title, year,
       "image": asset-> { url, originalFilename, "lqip": metadata.lqip, "width": metadata.dimensions.width, "height": metadata.dimensions.height }
@@ -23,7 +24,14 @@ type RawWork = {
   image: { url: string; originalFilename?: string; lqip?: string; width: number; height: number } | null;
 };
 type Raw = {
-  periods: { id: string; number: number; title: string | null; years: string | null; works: RawWork[] | null }[];
+  periods: {
+    id: string;
+    number: number;
+    title: string | null;
+    years: string | null;
+    works: RawWork[] | null;
+    chapters: { title: string | null; dates: string | null; text: string | null }[] | null;
+  }[];
   portrait: SiteContent["portrait"];
 };
 
@@ -60,6 +68,9 @@ export async function getSiteContent(): Promise<SiteContent> {
         aspect: w.image!.width / w.image!.height,
         image: { url: w.image!.url, width: w.image!.width, height: w.image!.height, lqip: w.image!.lqip ?? null },
       }));
+    const chapters = p.chapters ?? [];
+    const words = chapters.reduce((n, c) => n + (c.text?.split(/\s+/).filter(Boolean).length ?? 0), 0);
+    const first = chapters.find((c) => c.title?.trim());
     const placeholder = seedPeriods.find((sp) => sp.number === p.number);
     return {
       id: p.id,
@@ -68,6 +79,8 @@ export async function getSiteContent(): Promise<SiteContent> {
       title: p.title ?? placeholder?.title ?? "",
       years: p.years ?? placeholder?.years ?? "",
       works: works.length ? works : (placeholder?.works ?? []),
+      chapter: first ? { title: first.title!.trim(), dates: first.dates?.trim() ?? "" } : null,
+      readMinutes: words ? Math.max(1, Math.round(words / 200)) : 0,
     };
   });
   return { periods: periods.filter((p) => p.works.length > 0), portrait: raw.portrait ?? null };
