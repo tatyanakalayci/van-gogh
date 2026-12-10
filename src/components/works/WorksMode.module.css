@@ -80,15 +80,16 @@
 }
 
 .arrow {
+  /* small solid triangle pointing down, 7.5 × 9.4 in the design */
   position: absolute;
   left: calc(527px * var(--s));
-  top: 50%;
+  top: calc(43px * var(--s));
   width: 0;
   height: 0;
-  transform: translate(-50%, -20%);
-  border-left: calc(5px * var(--s)) solid transparent;
-  border-right: calc(5px * var(--s)) solid transparent;
-  border-top: calc(8px * var(--s)) solid currentColor;
+  transform: translateX(-50%);
+  border-left: calc(3.76px * var(--s)) solid transparent;
+  border-right: calc(3.76px * var(--s)) solid transparent;
+  border-top: calc(9.4px * var(--s)) solid currentColor;
 }
 
 .portrait {

@@ -13,6 +13,9 @@ type Props = {
   onOpenPeriod?: (periodId: string, workId?: string) => void;
 };
 
+/** Default portrait (Self-Portrait with Straw Hat) used until one is set in the admin. */
+const portraitFallback = "/portrait.jpg";
+
 const WHEEL_SPEED = 1.0;
 const DRAG_SPEED = 1.4;
 /**
@@ -88,10 +91,9 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenPerio
         <div class="${styles.half}">${half}</div>
         <div class="${styles.half} ${styles.mirrored}" aria-hidden="true">${half}</div>
         <button class="${styles.portrait}" aria-label="Switch to biography"></button>`;
-      if (portrait?.url) {
-        const b = el.querySelector("button")!;
-        b.style.backgroundImage = `url("${portrait.url}?w=200&fm=webp")`;
-      }
+      // portrait from the admin, or the default one shipped with the site
+      const b = el.querySelector("button")!;
+      b.style.backgroundImage = `url("${portrait?.url ? `${portrait.url}?w=240&fm=webp` : portraitFallback}")`;
       return el;
     };
 
