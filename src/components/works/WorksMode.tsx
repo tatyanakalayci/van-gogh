@@ -217,6 +217,9 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
     let bigSize = 0;
     let shownCaption = -1;
     let shownPeriod = "";
+    let captionFade = 1;
+    const collapseEl = zoom.querySelector<HTMLElement>(`.${styles.collapse}`)!;
+    const bottomEl = zoom.querySelector<HTMLElement>(`.${styles.bottom}`)!;
 
     const makeBig = (b: BigItem, index: number) => {
       const el = document.createElement("div");
@@ -251,8 +254,9 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
 
     const updateZoom = () => {
       const s = viewW / DESIGN_WIDTH;
-      const op = smoothstep(0.45, 1, e);
-      zoom.style.opacity = String(op);
+      // texts fade in at the end; the ribbon itself opens through a mask
+      const op = smoothstep(0.85, 1, e);
+      collapseEl.style.opacity = bottomEl.style.opacity = String(op);
       zoom.style.visibility = e > 0 ? "visible" : "hidden";
       zoom.style.pointerEvents = mode === "zoom" ? "auto" : "none";
       if (e <= 0) {
@@ -273,7 +277,28 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
       const n = car.items.length;
       const centre = nearestIndex(car, pos);
       const keep = new Set<number>();
-      const lift = (1 - op) * 40 * s;
+      // The ribbon opens like a slit: a band of zero height in the gap under the clicked
+      // row grows up and down, keeping between the rows as they part, until it is the whole stage.
+      {
+        const { rowH, pitch } = rowRange(viewW, viewH);
+        const hc = rowH * (1 + (STRIP_K - 1) * e);
+        const gapTop = startY * (1 - e) + hc;
+        const gapBottom = startY + pitch + (viewH - startY - pitch) * e;
+        const pad = ((pitch - rowH) / 2) * (1 - e);
+        const sh = stageH * s;
+        const stageMid = STAGE_TOP * s + sh / 2;
+        const startMid = startY + rowH + (pitch - rowH) / 2;
+        const mid = startMid + (stageMid - startMid) * e;
+        const top = mid - sh / 2;
+        const maskTop = Math.max(top, gapTop + pad);
+        const maskBottom = Math.min(top + sh, gapBottom - pad);
+        ribbon.style.transform = `translate3d(0, ${mid - stageMid}px, 0)`;
+        ribbon.style.clipPath =
+          e >= 1 ? "" : `inset(${Math.max(0, maskTop - top)}px 0 ${Math.max(0, top + sh - maskBottom)}px 0)`;
+        ribbon.style.visibility = maskBottom > maskTop ? "visible" : "hidden";
+        caption.style.transform = `translate3d(0, calc(${mid - stageMid}px - 50%), 0)`;
+        captionFade = op;
+      }
       for (const dir of [0, 1, -1]) {
         for (let step = dir === 0 ? 0 : 1; step < n; step++) {
           const i = mod(centre + dir * step, n);
@@ -285,7 +310,7 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
           const el = bigEls.get(i) ?? makeBig(b, i);
           bigEls.set(i, el);
           el.style.width = `${b.w * s}px`;
-          el.style.transform = `translate3d(${x}px, ${lift}px, 0)`;
+          el.style.transform = `translate3d(${x}px, 0, 0)`;
           if (dir === 0) break;
         }
       }
@@ -302,7 +327,7 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
         shownCaption = near;
         caption.textContent = captionOf(car.items[near]);
       }
-      caption.style.opacity = String(1 - smoothstep(0.08, 0.35, Math.min(f, 1 - f)));
+      caption.style.opacity = String(captionFade * (1 - smoothstep(0.08, 0.35, Math.min(f, 1 - f))));
       // biography line for the period in the centre
       const period = car.items[near].period;
       if (period.id !== shownPeriod) {
