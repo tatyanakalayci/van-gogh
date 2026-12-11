@@ -60,6 +60,8 @@ const CLOSE_MS = 900;
 const SNAP_DELAY = 160;
 
 type Mode = "works" | "opening" | "zoom" | "closing";
+/** row number given to the items of the small strip in zoomed works */
+const STRIP_ROW = -1000;
 
 /** Sizes of the big copies, in steps so the CDN can cache them. */
 const BIG_SIZES = [600, 800, 1000, 1200, 1600, 2000];
@@ -226,10 +228,12 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
       el.dataset.index = String(index);
       if (b.kind === "title") {
         el.className = `${styles.big} ${styles.titleCard}`;
-        el.innerHTML = `<div class="${styles.cardNumeral}"></div><div class="${styles.cardTitle}"></div><div class="${styles.cardYears}"></div>`;
+        el.innerHTML = `<div class="${styles.cardSmall}"></div><div class="${styles.cardBody}"><div class="${styles.cardNumeral}"></div><div class="${styles.cardTitle}"></div><div class="${styles.cardYears}"></div></div>`;
         el.children[0].textContent = `${b.period.numeral}.`;
-        el.children[1].textContent = b.period.title;
-        el.children[2].textContent = b.period.years;
+        const body = el.children[1];
+        body.children[0].textContent = `${b.period.numeral}.`;
+        body.children[1].textContent = b.period.title;
+        body.children[2].textContent = b.period.years;
       } else if (b.work?.image) {
         el.className = styles.big;
         const { url, lqip } = b.work.image;
@@ -237,13 +241,6 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
         el.style.backgroundImage = [`url("${renderer.thumbUrl(url)}")`, lqip ? `url("${lqip}")` : ""]
           .filter(Boolean)
           .join(", ");
-        const img = document.createElement("img");
-        img.alt = captionOf(b);
-        img.decoding = "async";
-        img.draggable = false;
-        img.onload = () => img.classList.add(styles.loaded);
-        img.src = `${url}?h=${bigSize}&auto=format&q=82`;
-        el.appendChild(img);
       } else {
         el.className = `${styles.big} ${styles.placeholder}`;
         el.textContent = captionOf(b);
@@ -251,11 +248,22 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
       ribbon.appendChild(el);
       return el;
     };
+    /** The sharp copy, only for works that end up big on screen. */
+    const ensureBigImage = (el: HTMLElement, b: BigItem) => {
+      if (!b.work?.image || el.querySelector("img")) return;
+      const img = document.createElement("img");
+      img.alt = captionOf(b);
+      img.decoding = "async";
+      img.draggable = false;
+      img.onload = () => img.classList.add(styles.loaded);
+      img.src = `${b.work.image.url}?h=${bigSize}&auto=format&q=82`;
+      el.appendChild(img);
+    };
 
     const updateZoom = () => {
       const s = viewW / DESIGN_WIDTH;
-      // texts fade in at the end; the ribbon itself opens through a mask
-      const op = smoothstep(0.85, 1, e);
+      // texts fade in at the very end, once the rows have left
+      const op = smoothstep(0.9, 1, e);
       collapseEl.style.opacity = bottomEl.style.opacity = String(op);
       zoom.style.visibility = e > 0 ? "visible" : "hidden";
       zoom.style.pointerEvents = mode === "zoom" ? "auto" : "none";
@@ -273,51 +281,71 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
         for (const el of bigEls.values()) el.remove();
         bigEls.clear();
       }
-      // big works on screen, and the next ones half a screen away (so they are loaded in time)
+      // The clicked row itself grows into the big ribbon: every work moves and scales
+      // from its place in the row to its place in the ribbon, and the gaps open up.
       const n = car.items.length;
-      const centre = nearestIndex(car, pos);
       const keep = new Set<number>();
-      // The ribbon opens like a slit: a band of zero height in the gap under the clicked
-      // row grows up and down, keeping between the rows as they part, until it is the whole stage.
+      const { rowH } = rowRange(viewW, viewH);
+      const H = stageH * s;
+      const T = STAGE_TOP * s;
+      const yr = startY + (T - startY) * e;
+      const hr = rowH + (H - rowH) * e;
+      const { anchor, i: ci } = stripAnchor(car, strip, pos);
+      const cIdx = ci;
+      const cItem = car.items[cIdx];
+      const span = (j: number) => (j + 1 < n ? car.items[j + 1].c : car.length) - car.items[j].c;
+      // left edges in the row (e = 0) and in the ribbon (e = 1) of the item at the centre index
+      const rowX0 = startX + (cItem.src.x - anchor) * s;
+      const ribX0 = viewW / 2 + (centreNear(car, cIdx, pos) - pos) * s - (cItem.w * s) / 2;
+      const place = (k: number, j: number, rowX: number, ribX: number) => {
+        const b = car.items[j];
+        const x = rowX + (ribX - rowX) * e;
+        const w = b.src.w * s + (b.w * s - b.src.w * s) * e;
+        if (x > viewW + 40 || x + w < -40) return false;
+        keep.add(j);
+        const el = bigEls.get(j) ?? makeBig(b, j);
+        bigEls.set(j, el);
+        if (Math.abs(k) <= 2) ensureBigImage(el, b);
+        el.style.width = `${w}px`;
+        el.style.height = `${hr}px`;
+        el.style.transform = `translate3d(${x}px, ${yr}px, 0)`;
+        if (b.kind === "title") el.style.setProperty("--card", String(e));
+        return true;
+      };
+      place(0, cIdx, rowX0, ribX0);
       {
-        const { rowH, pitch } = rowRange(viewW, viewH);
-        const hc = rowH * (1 + (STRIP_K - 1) * e);
-        const gapTop = startY * (1 - e) + hc;
-        const gapBottom = startY + pitch + (viewH - startY - pitch) * e;
-        const pad = ((pitch - rowH) / 2) * (1 - e);
-        const sh = stageH * s;
-        const stageMid = STAGE_TOP * s + sh / 2;
-        const startMid = startY + rowH + (pitch - rowH) / 2;
-        const mid = startMid + (stageMid - startMid) * e;
-        const top = mid - sh / 2;
-        const maskTop = Math.max(top, gapTop + pad);
-        const maskBottom = Math.min(top + sh, gapBottom - pad);
-        ribbon.style.transform = `translate3d(0, ${mid - stageMid}px, 0)`;
-        ribbon.style.clipPath =
-          e >= 1 ? "" : `inset(${Math.max(0, maskTop - top)}px 0 ${Math.max(0, top + sh - maskBottom)}px 0)`;
-        ribbon.style.visibility = maskBottom > maskTop ? "visible" : "hidden";
-        caption.style.transform = `translate3d(0, calc(${mid - stageMid}px - 50%), 0)`;
-        captionFade = op;
-      }
-      for (const dir of [0, 1, -1]) {
-        for (let step = dir === 0 ? 0 : 1; step < n; step++) {
-          const i = mod(centre + dir * step, n);
-          const b = car.items[i];
-          const x = viewW / 2 + (centreNear(car, i, pos) - pos) * s - (b.w * s) / 2;
-          if (x > viewW * 1.5 || x + b.w * s < -viewW * 0.5) break;
-          if (keep.has(i)) break;
-          keep.add(i);
-          const el = bigEls.get(i) ?? makeBig(b, i);
-          bigEls.set(i, el);
-          el.style.width = `${b.w * s}px`;
-          el.style.transform = `translate3d(${x}px, 0, 0)`;
-          if (dir === 0) break;
+        // to the right
+        let j = cIdx;
+        let rowX = rowX0;
+        let ribX = ribX0;
+        for (let k = 1; k < n; k++) {
+          const nj = (j + 1) % n;
+          rowX += car.items[j].src.w * s + (nj === 0 ? PLATE_WIDTH * s : 0);
+          ribX += (car.items[j].w / 2 + span(j) - car.items[nj].w / 2) * s;
+          j = nj;
+          const shown = place(k, j, rowX, ribX);
+          if (!shown && rowX > viewW && ribX > viewW) break;
         }
       }
-      for (const [i, el] of bigEls) {
-        if (!keep.has(i)) {
+      {
+        // to the left
+        let j = cIdx;
+        let rowX = rowX0;
+        let ribX = ribX0;
+        for (let k = -1; k > -n; k--) {
+          const pj = mod(j - 1, n);
+          rowX -= car.items[pj].src.w * s + (j === 0 ? PLATE_WIDTH * s : 0);
+          ribX -= (span(pj) + car.items[pj].w / 2 - car.items[j].w / 2) * s;
+          j = pj;
+          const shown = place(k, j, rowX, ribX);
+          if (!shown && rowX + car.items[j].src.w * s < 0 && ribX + car.items[j].w * s < 0) break;
+        }
+      }
+      captionFade = op;
+      for (const [j, el] of bigEls) {
+        if (!keep.has(j)) {
           el.remove();
-          bigEls.delete(i);
+          bigEls.delete(j);
         }
       }
       // caption of the work in the centre, fading out between works
@@ -344,42 +372,45 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
       if (e <= 0) return placeItems(strip, viewW, viewH, offsetOf, margin);
       const s = viewW / DESIGN_WIDTH;
       const out: Placed[] = [];
-      const k = 1 + (STRIP_K - 1) * e;
-      // the other rows slide away, up and down
-      const { pitch } = rowRange(viewW, viewH);
+      const { pitch, rowH } = rowRange(viewW, viewH);
+      // The other rows open up: those above leave upwards, those below downwards, always
+      // staying clear of the clicked row while it grows into the big ribbon (drawn in HTML).
       if (e < 1) {
+        const ea = Math.min(1, e / 0.65); // the rows above leave a little sooner, making room for the strip
+        const aboveBottom = startY - pitch + rowH;
         for (const p of placeItems(strip, viewW, viewH, offsetOf, margin)) {
-          if (p.row === zoomRow) continue;
-          // the rows open up: everything above moves up together with the clicked row
-          // (so nothing overlaps), everything below moves down and off the screen
-          const y = p.row < zoomRow ? p.y - startY * e : p.y + (viewH - startY - pitch) * e;
+          if (p.row === zoomRow) {
+            // the portrait plate on the clicked row just fades where it is
+            if (p.item.kind === "plate") out.push({ ...p, alpha: 1 - smoothstep(0, 0.25, e) });
+            continue;
+          }
+          const y = p.row < zoomRow ? p.y - aboveBottom * ea : p.y + (viewH - startY - pitch) * e;
           if (y > viewH + margin || y + p.h < -margin) continue;
           out.push({ ...p, y });
         }
       }
-      // the clicked row becomes the strip at the top
-      const { anchor, i, f } = stripAnchor(car, strip, pos);
-      const L = stripLength(strip, e);
-      const X = startX + (viewW / 2 - startX) * e;
-      const y = startY * (1 - e);
-      const h = ROW_HEIGHT * s * k;
-      const n = car.items.length;
-      for (const item of strip.items) {
-        const w = item.kind === "plate" ? PLATE_WIDTH * (1 - e) : item.w;
-        if (w < 0.5) continue;
-        const rel = mod(item.x - anchor, L);
-        for (const r of [rel, rel - L]) {
-          const sx = X + r * s * k;
-          const sw = w * s * k;
-          if (sx > viewW + margin || sx + sw < -margin) continue;
-          let gray = 0;
-          let alpha = 1;
-          if (item.kind === "work") {
-            const idx = car.indexOf.get(item);
-            const colour = idx === i ? 1 - f : idx === (i + 1) % n ? f : 0;
-            gray = e * (1 - colour);
-          } else if (item.kind === "plate") alpha = 1 - e;
-          out.push({ item, x: sx, y, w: sw, h, row: zoomRow, gray, alpha });
+      // the small black-and-white copy slides down from above the screen
+      const es = smoothstep(0.65, 1, e);
+      if (es > 0) {
+        const { anchor, i, f } = stripAnchor(car, strip, pos);
+        const L = stripLength(strip, 1);
+        const h = ROW_HEIGHT * s * STRIP_K;
+        const y = -h * (1 - es);
+        const n = car.items.length;
+        for (const item of strip.items) {
+          if (item.kind === "plate") continue;
+          const rel = mod(item.x - anchor, L);
+          for (const r of [rel, rel - L]) {
+            const sx = viewW / 2 + r * s * STRIP_K;
+            const sw = item.w * s * STRIP_K;
+            if (sx > viewW + margin || sx + sw < -margin) continue;
+            let gray = 0;
+            if (item.kind === "work") {
+              const idx = car.indexOf.get(item);
+              gray = 1 - (idx === i ? 1 - f : idx === (i + 1) % n ? f : 0);
+            }
+            out.push({ item, x: sx, y, w: sw, h, row: STRIP_ROW, gray });
+          }
         }
       }
       return out;
