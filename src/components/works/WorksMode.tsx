@@ -62,6 +62,12 @@ const SNAP_DELAY = 160;
 type Mode = "works" | "opening" | "zoom" | "closing";
 /** row number given to the items of the small strip in zoomed works */
 const STRIP_ROW = -1000;
+const RIBBON_ROW = -2000;
+/** strip wave: share of its time by which the rightmost picture starts later than the leftmost */
+const WAVE_SPREAD = 0.55;
+const STRIP_DELAY_MS = 550;
+const STRIP_IN_MS = 750;
+const STRIP_OUT_MS = 450;
 
 /** Sizes of the big copies, in steps so the CDN can cache them. */
 const BIG_SIZES = [600, 800, 1000, 1200, 1600, 2000];
@@ -114,6 +120,7 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
     let pos = 0; // position along the big ribbon (design units)
     let posTarget = 0;
     let snapTimer = 0;
+    let stripP = 0; // progress of the strip wave, 0..1
 
     const resize = () => {
       viewW = root.clientWidth;
@@ -224,46 +231,83 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
     const collapseEl = zoom.querySelector<HTMLElement>(`.${styles.collapse}`)!;
     const bottomEl = zoom.querySelector<HTMLElement>(`.${styles.bottom}`)!;
 
-    const makeBig = (b: BigItem, index: number) => {
+    // Title cards of the big ribbon are text, so they live in HTML; the works are drawn in WebGL.
+    const makeCard = (b: BigItem, index: number) => {
       const el = document.createElement("div");
       el.dataset.index = String(index);
-      if (b.kind === "title") {
-        el.className = `${styles.big} ${styles.titleCard}`;
-        el.innerHTML = `<div class="${styles.cardSmall}"></div><div class="${styles.cardBody}"><div class="${styles.cardNumeral}"></div><div class="${styles.cardTitle}"></div><div class="${styles.cardYears}"></div></div>`;
-        el.children[0].textContent = `${b.period.numeral}.`;
-        const body = el.children[1];
-        body.children[0].textContent = `${b.period.numeral}.`;
-        body.children[1].textContent = b.period.title;
-        body.children[2].textContent = b.period.years;
-      } else if (b.work?.image) {
-        el.className = styles.big;
-        const { url, lqip } = b.work.image;
-        // the copy the rows already loaded shows at once; the sharp one fades in over it
-        el.style.backgroundImage = [`url("${renderer.thumbUrl(url)}")`, lqip ? `url("${lqip}")` : ""]
-          .filter(Boolean)
-          .join(", ");
-      } else {
-        el.className = `${styles.big} ${styles.placeholder}`;
-        el.textContent = captionOf(b);
-      }
+      el.className = `${styles.big} ${styles.titleCard}`;
+      el.innerHTML = `<div class="${styles.cardSmall}"></div><div class="${styles.cardBody}"><div class="${styles.cardNumeral}"></div><div class="${styles.cardTitle}"></div><div class="${styles.cardYears}"></div></div>`;
+      el.children[0].textContent = `${b.period.numeral}.`;
+      const body = el.children[1];
+      body.children[0].textContent = `${b.period.numeral}.`;
+      body.children[1].textContent = b.period.title;
+      body.children[2].textContent = b.period.years;
       ribbon.appendChild(el);
       return el;
     };
-    /** The sharp copy, only for works that end up big on screen. */
-    const ensureBigImage = (el: HTMLElement, b: BigItem) => {
-      if (!b.work?.image || el.querySelector("img")) return;
-      const img = document.createElement("img");
-      img.alt = captionOf(b);
-      img.decoding = "async";
-      img.draggable = false;
-      img.onload = () => img.classList.add(styles.loaded);
-      img.src = `${b.work.image.url}?h=${bigSize}&auto=format&q=82`;
-      el.appendChild(img);
+
+    type RibbonItem = { j: number; k: number; x: number; y: number; w: number; h: number };
+    let ribbonItems: RibbonItem[] = [];
+    /**
+     * The clicked row itself grows into the big ribbon: every item moves and scales from its
+     * place in the row (e = 0) to its place in the ribbon (e = 1), and the gaps open up.
+     */
+    const computeRibbon = (): RibbonItem[] => {
+      const out: RibbonItem[] = [];
+      if (e <= 0) return out;
+      const s = viewW / DESIGN_WIDTH;
+      const n = car.items.length;
+      const stageH = stageHeight(viewW, viewH);
+      bigSize = BIG_SIZES.find((h) => h >= stageH * s * Math.min(window.devicePixelRatio || 1, 2)) ?? 2000;
+      const { rowH } = rowRange(viewW, viewH);
+      const H = stageH * s;
+      const T = STAGE_TOP * s;
+      const yr = startY + (T - startY) * e;
+      const hr = rowH + (H - rowH) * e;
+      const { anchor, i: cIdx } = stripAnchor(car, strip, pos);
+      const cItem = car.items[cIdx];
+      const span = (j: number) => (j + 1 < n ? car.items[j + 1].c : car.length) - car.items[j].c;
+      const rowX0 = startX + (cItem.src.x - anchor) * s;
+      const ribX0 = viewW / 2 + (centreNear(car, cIdx, pos) - pos) * s - (cItem.w * s) / 2;
+      const place = (k: number, j: number, rowX: number, ribX: number) => {
+        const b = car.items[j];
+        const x = rowX + (ribX - rowX) * e;
+        const w = b.src.w * s + (b.w * s - b.src.w * s) * e;
+        if (x > viewW + 40 || x + w < -40) return false;
+        out.push({ j, k, x, y: yr, w, h: hr });
+        return true;
+      };
+      place(0, cIdx, rowX0, ribX0);
+      {
+        let j = cIdx;
+        let rowX = rowX0;
+        let ribX = ribX0;
+        for (let k = 1; k < n; k++) {
+          const nj = (j + 1) % n;
+          rowX += car.items[j].src.w * s + (nj === 0 ? PLATE_WIDTH * s : 0);
+          ribX += (car.items[j].w / 2 + span(j) - car.items[nj].w / 2) * s;
+          j = nj;
+          if (!place(k, j, rowX, ribX) && rowX > viewW && ribX > viewW) break;
+        }
+      }
+      {
+        let j = cIdx;
+        let rowX = rowX0;
+        let ribX = ribX0;
+        for (let k = -1; k > -n; k--) {
+          const pj = mod(j - 1, n);
+          rowX -= car.items[pj].src.w * s + (j === 0 ? PLATE_WIDTH * s : 0);
+          ribX -= (span(pj) + car.items[pj].w / 2 - car.items[j].w / 2) * s;
+          j = pj;
+          if (!place(k, j, rowX, ribX) && rowX + car.items[j].src.w * s < 0 && ribX + car.items[j].w * s < 0) break;
+        }
+      }
+      return out;
     };
 
     const updateZoom = () => {
       const s = viewW / DESIGN_WIDTH;
-      // texts fade in at the very end, once the rows have left
+      // texts appear at the very end, once the rows have left
       const op = smoothstep(0.9, 1, e);
       collapseEl.style.opacity = bottomEl.style.opacity = String(op);
       zoom.style.visibility = e > 0 ? "visible" : "hidden";
@@ -276,71 +320,18 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
       const stageH = stageHeight(viewW, viewH);
       zoom.style.setProperty("--stage-top", `${STAGE_TOP * s}px`);
       zoom.style.setProperty("--stage-h", `${stageH * s}px`);
-      const size = BIG_SIZES.find((h) => h >= stageH * s * Math.min(window.devicePixelRatio || 1, 2)) ?? 2000;
-      if (size !== bigSize) {
-        bigSize = size;
-        for (const el of bigEls.values()) el.remove();
-        bigEls.clear();
-      }
-      // The clicked row itself grows into the big ribbon: every work moves and scales
-      // from its place in the row to its place in the ribbon, and the gaps open up.
       const n = car.items.length;
       const keep = new Set<number>();
-      const { rowH } = rowRange(viewW, viewH);
-      const H = stageH * s;
-      const T = STAGE_TOP * s;
-      const yr = startY + (T - startY) * e;
-      const hr = rowH + (H - rowH) * e;
-      const { anchor, i: ci } = stripAnchor(car, strip, pos);
-      const cIdx = ci;
-      const cItem = car.items[cIdx];
-      const span = (j: number) => (j + 1 < n ? car.items[j + 1].c : car.length) - car.items[j].c;
-      // left edges in the row (e = 0) and in the ribbon (e = 1) of the item at the centre index
-      const rowX0 = startX + (cItem.src.x - anchor) * s;
-      const ribX0 = viewW / 2 + (centreNear(car, cIdx, pos) - pos) * s - (cItem.w * s) / 2;
-      const place = (k: number, j: number, rowX: number, ribX: number) => {
-        const b = car.items[j];
-        const x = rowX + (ribX - rowX) * e;
-        const w = b.src.w * s + (b.w * s - b.src.w * s) * e;
-        if (x > viewW + 40 || x + w < -40) return false;
-        keep.add(j);
-        const el = bigEls.get(j) ?? makeBig(b, j);
-        bigEls.set(j, el);
-        if (Math.abs(k) <= 2) ensureBigImage(el, b);
-        el.style.width = `${w}px`;
-        el.style.height = `${hr}px`;
-        el.style.transform = `translate3d(${x}px, ${yr}px, 0)`;
-        if (b.kind === "title") el.style.setProperty("--card", String(e));
-        return true;
-      };
-      place(0, cIdx, rowX0, ribX0);
-      {
-        // to the right
-        let j = cIdx;
-        let rowX = rowX0;
-        let ribX = ribX0;
-        for (let k = 1; k < n; k++) {
-          const nj = (j + 1) % n;
-          rowX += car.items[j].src.w * s + (nj === 0 ? PLATE_WIDTH * s : 0);
-          ribX += (car.items[j].w / 2 + span(j) - car.items[nj].w / 2) * s;
-          j = nj;
-          const shown = place(k, j, rowX, ribX);
-          if (!shown && rowX > viewW && ribX > viewW) break;
-        }
-      }
-      {
-        // to the left
-        let j = cIdx;
-        let rowX = rowX0;
-        let ribX = ribX0;
-        for (let k = -1; k > -n; k--) {
-          const pj = mod(j - 1, n);
-          rowX -= car.items[pj].src.w * s + (j === 0 ? PLATE_WIDTH * s : 0);
-          ribX -= (span(pj) + car.items[pj].w / 2 - car.items[j].w / 2) * s;
-          j = pj;
-          const shown = place(k, j, rowX, ribX);
-          if (!shown && rowX + car.items[j].src.w * s < 0 && ribX + car.items[j].w * s < 0) break;
-        }
+      for (const r of ribbonItems) {
+        const b = car.items[r.j];
+        if (b.kind !== "title") continue;
+        keep.add(r.j);
+        const el = bigEls.get(r.j) ?? makeCard(b, r.j);
+        bigEls.set(r.j, el);
+        el.style.width = `${r.w}px`;
+        el.style.height = `${r.h}px`;
+        el.style.transform = `translate3d(${r.x}px, ${r.y}px, 0)`;
+        el.style.setProperty("--card", String(e));
       }
       captionFade = op;
       for (const [j, el] of bigEls) {
@@ -390,15 +381,13 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
           out.push({ ...p, y });
         }
       }
-      // the small black-and-white copy is uncovered from its bottom edge upwards
-      const es = smoothstep(0.65, 1, e);
-      if (es > 0) {
+      // the small black-and-white copy: its pictures rise out of a mask one after another,
+      // left to right, like a wave
+      if (stripP > 0) {
         const { anchor, i, f } = stripAnchor(car, strip, pos);
         const L = stripLength(strip, 1);
         const h = ROW_HEIGHT * s * STRIP_K;
-        const y = 0;
-        // the strip stays put; its mask opens upwards, carrying on the growth of the works below
-        const clip: [number, number] = [h * (1 - es), h];
+        const clip: [number, number] = [0, h];
         const n = car.items.length;
         for (const item of strip.items) {
           if (item.kind === "plate") continue;
@@ -407,6 +396,10 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
             const sx = viewW / 2 + r * s * STRIP_K;
             const sw = item.w * s * STRIP_K;
             if (sx > viewW + margin || sx + sw < -margin) continue;
+            const delay = Math.min(1, Math.max(0, sx / viewW)) * WAVE_SPREAD;
+            const t = Math.min(1, Math.max(0, (stripP - delay) / (1 - WAVE_SPREAD)));
+            if (t <= 0) continue;
+            const y = h * Math.pow(1 - t, 3);
             let gray = 0;
             if (item.kind === "work") {
               const idx = car.indexOf.get(item);
@@ -415,6 +408,20 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
             out.push({ item, x: sx, y, w: sw, h, row: STRIP_ROW, gray, clip });
           }
         }
+      }
+      // the clicked row growing into the big ribbon (the works; title cards are HTML)
+      for (const r of ribbonItems) {
+        const b = car.items[r.j];
+        if (b.kind !== "work") continue;
+        out.push({
+          item: b.src,
+          x: r.x,
+          y: r.y,
+          w: r.w,
+          h: r.h,
+          row: RIBBON_ROW,
+          hiRes: Math.abs(r.k) <= 2 ? bigSize : undefined,
+        });
       }
       return out;
     };
@@ -487,8 +494,20 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
         pos = Math.abs(d) < 0.05 ? posTarget : pos + d * (1 - Math.pow(1 - EASE_BIG, dt));
         dirty = true;
       }
+      // the strip wave runs on its own clock, partly after the main opening has finished
+      const sp =
+        mode === "works"
+          ? 0
+          : mode === "closing"
+            ? 1 - Math.min(1, (now - modeStart) / STRIP_OUT_MS)
+            : Math.min(1, Math.max(0, (now - modeStart - STRIP_DELAY_MS) / STRIP_IN_MS));
+      if (sp !== stripP) {
+        stripP = sp;
+        dirty = true;
+      }
       if (!dirty) return;
       dirty = false;
+      ribbonItems = computeRibbon();
       placed = layout();
       if (pointer) {
         const h = hitTest(pointer.x, pointer.y);

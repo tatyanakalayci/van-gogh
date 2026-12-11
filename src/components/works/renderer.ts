@@ -23,10 +23,12 @@ const fragment = /* glsl */ `
   uniform float uGray;
   uniform float uAlpha;
   uniform vec2 uClipY;     // only draw between these y (CSS px), for items revealed through a mask
+  uniform float uReveal;   // 0..1: a freshly loaded picture is uncovered from its bottom edge up
   varying vec2 vUv;
   varying float vY;
   void main() {
     if (vY < uClipY.x || vY > uClipY.y) discard;
+    if (vUv.y < 1.0 - uReveal) discard;
     vec4 c = texture2D(tMap, vec2(vUv.x, 1.0 - vUv.y));
     float l = dot(c.rgb, vec3(0.299, 0.587, 0.114));
     c.rgb = mix(c.rgb, vec3(l), uGray);
@@ -78,16 +80,22 @@ function placeholderCanvas(work: Work, periodIndex: number, seed: number) {
   return c;
 }
 
-const FADE_MS = 350;
+/** a picture that has just loaded is uncovered by a mask moving up, in this time */
+const REVEAL_MS = 420;
+/** how many big (zoomed) pictures stay on the GPU */
+const MAX_BIG = 10;
 const NO_CLIP: [number, number] = [-1e6, 1e6];
 
 type TexEntry = {
-  /** placeholder or blurred preview, available at once */
+  /** light grey tile (or the placeholder for works without an image), available at once */
   base: Texture;
-  /** the real image, once downloaded */
+  /** the real image at row size, once downloaded */
   full: Texture | null;
   loadedAt: number;
   requested: boolean;
+  /** the sharp copy for the big ribbon, and the height it was asked for */
+  big: Texture | null;
+  bigHeight: number;
 };
 
 function solidCanvas(color: string) {
@@ -138,6 +146,7 @@ export class WorksRenderer {
         uGray: { value: 0 },
         uAlpha: { value: 1 },
         uClipY: { value: [-1e6, 1e6] },
+        uReveal: { value: 1 },
       },
     });
   }
@@ -160,25 +169,16 @@ export class WorksRenderer {
     const e = this.textures.get(work.id);
     if (e) return e;
     const gl = this.gl;
-    // until the real image arrives: a light grey tile, swapped for its blurred preview once decoded
+    // until the real image arrives: a light grey tile
     const base = work.image ? solidCanvas("#ececec") : placeholderCanvas(work, periodIndex, seed);
     const entry: TexEntry = {
       base: new Texture(gl, { image: base, generateMipmaps: false, minFilter: gl.LINEAR }),
       full: null,
       loadedAt: 0,
       requested: false,
+      big: null,
+      bigHeight: 0,
     };
-    if (work.image?.lqip) {
-      const img = new Image();
-      img.src = work.image.lqip;
-      img.decode().then(
-        () => this.enqueue(() => {
-          entry.base.image = img;
-          entry.base.update(); // upload now, inside the per-frame budget
-        }),
-        () => {},
-      );
-    }
     this.textures.set(work.id, entry);
     return entry;
   }
@@ -198,6 +198,36 @@ export class WorksRenderer {
           e.full = new Texture(gl, { image: img, generateMipmaps: false, minFilter: gl.LINEAR });
           e.full.update(); // upload now, inside the per-frame budget
           e.loadedAt = performance.now();
+        }),
+      () => {},
+    );
+  }
+
+  private bigOrder: TexEntry[] = [];
+  /** The sharp copy of a work that is (or is about to be) big on screen. It replaces the row copy at once. */
+  private requestBig(work: Work, e: TexEntry, height: number) {
+    if (!work.image?.url || e.bigHeight >= height) return;
+    e.bigHeight = height;
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.src = `${work.image.url}?h=${height}&auto=format&q=82`;
+    img.decode().then(
+      () =>
+        this.enqueue(() => {
+          const gl = this.gl;
+          if (e.big) gl.deleteTexture(e.big.texture);
+          // mipmaps keep it clean while it shrinks back into a row
+          e.big = new Texture(gl, { image: img, generateMipmaps: true, minFilter: gl.LINEAR_MIPMAP_LINEAR });
+          e.big.update();
+          this.bigOrder = this.bigOrder.filter((x) => x !== e);
+          this.bigOrder.push(e);
+          // free the oldest big pictures; they can be fetched again from the browser cache
+          while (this.bigOrder.length > MAX_BIG) {
+            const old = this.bigOrder.shift()!;
+            if (old.big) gl.deleteTexture(old.big.texture);
+            old.big = null;
+            old.bigHeight = 0;
+          }
         }),
       () => {},
     );
@@ -228,7 +258,7 @@ export class WorksRenderer {
     }
   }
 
-  /** Draws only the works that are on screen. Returns true while an image is still fading in. */
+  /** Draws only the works that are on screen. Returns true while a picture is still being uncovered. */
   render(placed: Placed[], periodIndexOf: (id: string) => number): boolean {
     const gl = this.gl;
     gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
@@ -257,10 +287,19 @@ export class WorksRenderer {
       u.uClipY.value = p.clip ?? NO_CLIP;
       const a = p.alpha ?? 1;
       if (a <= 0.001) continue;
-      const t = e.full ? Math.min(1, (now - e.loadedAt) / FADE_MS) : 0;
-      if (t < 1) draw(e.base, a);
-      if (e.full && t > 0) draw(e.full, a * t * t * (3 - 2 * t));
-      if (e.full && t < 1) fading = true;
+      if (p.hiRes) this.requestBig(work, e, p.hiRes);
+      // no fades here: a picture that arrives is uncovered by a mask moving up over the grey tile
+      const t = e.full ? Math.min(1, (now - e.loadedAt) / REVEAL_MS) : 0;
+      if (t < 1) {
+        u.uReveal.value = 1;
+        draw(e.base, a);
+      }
+      if (e.full && t > 0) {
+        u.uReveal.value = 1 - Math.pow(1 - t, 3);
+        draw(e.big ?? e.full, a);
+        u.uReveal.value = 1;
+        if (t < 1) fading = true;
+      }
     }
     return fading;
   }

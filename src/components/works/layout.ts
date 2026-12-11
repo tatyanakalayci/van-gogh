@@ -56,6 +56,8 @@ export type Placed = {
   alpha?: number;
   /** only the part between these y (CSS px) is shown: reveal through a mask */
   clip?: [number, number];
+  /** ask for a sharp copy this many pixels tall (big ribbon) */
+  hiRes?: number;
 };
 
 /**
