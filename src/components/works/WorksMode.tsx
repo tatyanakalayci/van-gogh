@@ -14,6 +14,7 @@ import {
   PLATE_WIDTH,
   ROW_HEIGHT,
   type Placed,
+  type StripItem,
 } from "./layout";
 import { WorksRenderer } from "./renderer";
 import {
@@ -72,6 +73,10 @@ const RIBBON_ROW = -2000;
 /** strip: share of its time by which the pictures at the edges start later than those in the middle */
 const WAVE_SPREAD = 0.35;
 const STRIP_DELAY_MS = 550;
+/** how far (share of the strip height) the strip pictures float up while appearing */
+const STRIP_FLOAT = 0.9;
+/** rows leaving for the zoomed works: extra delay of the row next to the clicked one */
+const ROW_LAG = 0.12;
 const STRIP_IN_MS = 750;
 const STRIP_OUT_MS = 450;
 
@@ -130,6 +135,8 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
     let posTarget = 0;
     let snapTimer = 0;
     let stripP = 0; // progress of the strip wave, 0..1
+    // strip pictures turn to colour under the pointer (0 = black and white, 1 = colour)
+    const hoverAmount = new Map<StripItem, number>();
 
     const resize = () => {
       viewW = root.clientWidth;
@@ -380,15 +387,29 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
       // The other rows open up: those above leave upwards, those below downwards, always
       // staying clear of the clicked row while it grows into the big ribbon (drawn in HTML).
       if (e < 1) {
-        const ea = Math.min(1, e / 0.65); // the rows above leave a little sooner, making room for the strip
         const aboveBottom = startY - pitch + rowH;
+        // the growing row, so the rows next to it are pushed along and never overlap it
+        const T = STAGE_TOP * s;
+        const yr = startY + (T - startY) * e;
+        const hr = rowH + (stageHeight(viewW, viewH) * s - rowH) * e;
         for (const p of placeItems(strip, viewW, viewH, offsetOf, vy, margin)) {
           if (p.row === zoomRow) {
             // the portrait plate on the clicked row just fades where it is
             if (p.item.kind === "plate") out.push({ ...p, alpha: 1 - smoothstep(0, 0.25, e) });
             continue;
           }
-          const y = p.row < zoomRow ? p.y - aboveBottom * ea : p.y + (viewH - startY - pitch) * e;
+          // rows trail one another: the further from the clicked row, the sooner a row sets off;
+          // the nearest ones are pushed away by the growing ribbon
+          const n = Math.abs(p.row - zoomRow);
+          const lag = ROW_LAG / n;
+          const en = Math.min(1, Math.max(0, (e - lag) / (1 - lag)));
+          let y: number;
+          if (p.row < zoomRow) {
+            const ea = Math.min(1, en / 0.55); // rows above leave a little sooner, making room for the strip
+            y = Math.min(p.y - aboveBottom * ea, yr - n * pitch);
+          } else {
+            y = Math.max(p.y + (viewH - startY - pitch) * en, yr + hr - rowH + n * pitch);
+          }
           if (y > viewH + margin || y + p.h < -margin) continue;
           out.push({ ...p, y });
         }
@@ -412,15 +433,18 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
             const t = Math.min(1, Math.max(0, (stripP - delay) / (1 - WAVE_SPREAD)));
             if (t <= 0) continue;
             const k = 1 - Math.pow(1 - t, 3);
+            // the ones to the sides also float up a little as they grow (and sink back on closing)
+            const lift = h * STRIP_FLOAT * (1 - k) * smoothstep(0, 0.15, fromMiddle);
             let gray = 0;
             if (item.kind === "work") {
               const idx = car.indexOf.get(item);
-              gray = 1 - (idx === i ? 1 - f : idx === (i + 1) % n ? f : 0);
+              const colour = idx === i ? 1 - f : idx === (i + 1) % n ? f : 0;
+              gray = (1 - colour) * (1 - (hoverAmount.get(item) ?? 0));
             }
             out.push({
               item,
               x: sx + (sw * (1 - k)) / 2,
-              y: (h * (1 - k)) / 2,
+              y: (h * (1 - k)) / 2 + lift,
               w: sw * k,
               h: h * k,
               row: STRIP_ROW,
@@ -537,6 +561,26 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
       if (sp !== stripP) {
         stripP = sp;
         dirty = true;
+      }
+      // colour under the pointer in the strip
+      {
+        let hovered: StripItem | null = null;
+        if (pointer && mode === "zoom") {
+          const h = placed.find(
+            (p) => p.row === STRIP_ROW && pointer!.x >= p.x && pointer!.x < p.x + p.w && pointer!.y >= p.y && pointer!.y < p.y + p.h,
+          );
+          if (h && h.item.kind === "work") hovered = h.item;
+        }
+        if (hovered && !hoverAmount.has(hovered)) hoverAmount.set(hovered, 0);
+        for (const [item, v] of hoverAmount) {
+          const goal = item === hovered ? 1 : 0;
+          const nv = v + (goal - v) * (1 - Math.pow(1 - 0.25, dt));
+          if (Math.abs(nv - goal) < 0.01) {
+            if (goal === 0) hoverAmount.delete(item);
+            else hoverAmount.set(item, 1);
+          } else hoverAmount.set(item, nv);
+          if (nv !== v) dirty = true;
+        }
       }
       if (!dirty) return;
       dirty = false;

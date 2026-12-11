@@ -31,7 +31,9 @@ const fragment = /* glsl */ `
     if (vUv.y < 1.0 - uReveal) discard;
     vec4 c = texture2D(tMap, vec2(vUv.x, 1.0 - vUv.y));
     float l = dot(c.rgb, vec3(0.299, 0.587, 0.114));
-    c.rgb = mix(c.rgb, vec3(l), uGray);
+    // black and white, lighter and softer than plain greyscale
+    float soft = 0.38 + 0.55 * l;
+    c.rgb = mix(c.rgb, vec3(soft), uGray);
     gl_FragColor = vec4(c.rgb, c.a * uAlpha);
   }
 `;
