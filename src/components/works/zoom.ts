@@ -6,7 +6,7 @@ import { DESIGN_WIDTH, PLATE_WIDTH, ROW_HEIGHT, type Strip, type StripItem } fro
  * top, and a big ribbon of works runs through the middle of the screen.
  * Sizes are design units (1920-wide Figma frame).
  */
-export const STRIP_HEIGHT = 60;
+export const STRIP_HEIGHT = ROW_HEIGHT; // the strip keeps the row size (Tanya, 2026-12-11; was 60)
 export const STRIP_K = STRIP_HEIGHT / ROW_HEIGHT;
 /** how far the neighbouring works reach in from the screen edges */
 export const PEEK = 126;
