@@ -56,7 +56,7 @@
   position: absolute;
   left: calc(240px * var(--s));
   top: 0;
-  font-size: max(14px, calc(28px * var(--s)));
+  font-size: max(13px, calc(25px * var(--s)));
   line-height: 1.09;
   text-transform: uppercase;
   white-space: nowrap;

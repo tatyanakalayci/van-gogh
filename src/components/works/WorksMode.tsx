@@ -390,15 +390,15 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
           out.push({ ...p, y });
         }
       }
-      // the small black-and-white copy rises into its place from below, through a mask,
-      // following the upward movement of the opening
+      // the small black-and-white copy is uncovered from its bottom edge upwards
       const es = smoothstep(0.65, 1, e);
       if (es > 0) {
         const { anchor, i, f } = stripAnchor(car, strip, pos);
         const L = stripLength(strip, 1);
         const h = ROW_HEIGHT * s * STRIP_K;
-        const y = h * (1 - es);
-        const clip: [number, number] = [0, h];
+        const y = 0;
+        // the strip stays put; its mask opens upwards, carrying on the growth of the works below
+        const clip: [number, number] = [h * (1 - es), h];
         const n = car.items.length;
         for (const item of strip.items) {
           if (item.kind === "plate") continue;
