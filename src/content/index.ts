@@ -41,7 +41,7 @@ const seed = (): SiteContent => ({ periods: seedPeriods, portrait: null });
 /** "The_Sower-1888.jpg" → "The Sower-1888" */
 const fromFilename = (name?: string) => (name ? name.replace(/\.[a-z0-9]+$/i, "").replace(/_/g, " ").trim() : "");
 /** "24. Landscape at Twilight" → "Landscape at Twilight": numbers in file names only keep the order */
-const dropOrderNumber = (title: string) => title.replace(/^\d{1,3}\s*[.)\-:]?\s+/, "").trim();
+const dropOrderNumber = (title: string) => title.replace(/^\d{1,3}\s*(?:[.)\-:]\s*|\s+)(?=\D)/, "").trim();
 
 /**
  * Single entry point for all site content: reads the admin (Sanity).
