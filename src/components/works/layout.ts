@@ -54,6 +54,8 @@ export type Placed = {
   /** 0 = colour, 1 = black and white */
   gray?: number;
   alpha?: number;
+  /** only the part between these y (CSS px) is shown: reveal through a mask */
+  clip?: [number, number];
 };
 
 /**

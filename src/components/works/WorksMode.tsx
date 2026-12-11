@@ -181,6 +181,7 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
           el.style.width = `${p.w}px`;
           el.style.height = `${p.h}px`;
           el.style.opacity = String(p.alpha ?? 1);
+          el.style.clipPath = p.clip ? `inset(${Math.max(0, p.clip[0] - p.y)}px 0 ${Math.max(0, p.y + p.h - p.clip[1])}px 0)` : "";
           if (el.dataset.period !== p.item.period.id) {
             el.dataset.period = p.item.period.id;
             el.textContent = `${p.item.period.numeral}.`;
@@ -389,13 +390,15 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
           out.push({ ...p, y });
         }
       }
-      // the small black-and-white copy slides down from above the screen
+      // the small black-and-white copy rises into its place from below, through a mask,
+      // following the upward movement of the opening
       const es = smoothstep(0.65, 1, e);
       if (es > 0) {
         const { anchor, i, f } = stripAnchor(car, strip, pos);
         const L = stripLength(strip, 1);
         const h = ROW_HEIGHT * s * STRIP_K;
-        const y = -h * (1 - es);
+        const y = h * (1 - es);
+        const clip: [number, number] = [0, h];
         const n = car.items.length;
         for (const item of strip.items) {
           if (item.kind === "plate") continue;
@@ -409,7 +412,7 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
               const idx = car.indexOf.get(item);
               gray = 1 - (idx === i ? 1 - f : idx === (i + 1) % n ? f : 0);
             }
-            out.push({ item, x: sx, y, w: sw, h, row: STRIP_ROW, gray });
+            out.push({ item, x: sx, y, w: sw, h, row: STRIP_ROW, gray, clip });
           }
         }
       }

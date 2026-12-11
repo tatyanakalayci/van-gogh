@@ -7,9 +7,11 @@ const vertex = /* glsl */ `
   uniform vec4 uRect;      // x, y, w, h in CSS px (y from top)
   uniform vec2 uViewport;  // CSS px
   varying vec2 vUv;
+  varying float vY;
   void main() {
     vUv = position;
     vec2 px = uRect.xy + position * uRect.zw;
+    vY = px.y;
     vec2 clip = px / uViewport * 2.0 - 1.0;
     gl_Position = vec4(clip.x, -clip.y, 0.0, 1.0);
   }
@@ -20,8 +22,11 @@ const fragment = /* glsl */ `
   uniform sampler2D tMap;
   uniform float uGray;
   uniform float uAlpha;
+  uniform vec2 uClipY;     // only draw between these y (CSS px), for items revealed through a mask
   varying vec2 vUv;
+  varying float vY;
   void main() {
+    if (vY < uClipY.x || vY > uClipY.y) discard;
     vec4 c = texture2D(tMap, vec2(vUv.x, 1.0 - vUv.y));
     float l = dot(c.rgb, vec3(0.299, 0.587, 0.114));
     c.rgb = mix(c.rgb, vec3(l), uGray);
@@ -74,6 +79,7 @@ function placeholderCanvas(work: Work, periodIndex: number, seed: number) {
 }
 
 const FADE_MS = 350;
+const NO_CLIP: [number, number] = [-1e6, 1e6];
 
 type TexEntry = {
   /** placeholder or blurred preview, available at once */
@@ -131,6 +137,7 @@ export class WorksRenderer {
         uViewport: { value: [1, 1] },
         uGray: { value: 0 },
         uAlpha: { value: 1 },
+        uClipY: { value: [-1e6, 1e6] },
       },
     });
   }
@@ -247,6 +254,7 @@ export class WorksRenderer {
       // a hair of overlap (half a device pixel) keeps neighbours from showing a seam
       u.uRect.value = [p.x, p.y, p.w + overlap, p.h];
       u.uGray.value = p.gray ?? 0;
+      u.uClipY.value = p.clip ?? NO_CLIP;
       const a = p.alpha ?? 1;
       if (a <= 0.001) continue;
       const t = e.full ? Math.min(1, (now - e.loadedAt) / FADE_MS) : 0;
