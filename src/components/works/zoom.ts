@@ -37,6 +37,12 @@ export function stageHeight(viewW: number, viewH: number) {
   return Math.max(200, Math.min(STAGE_MAX, viewH / s - STAGE_TOP - STAGE_BOTTOM_ROOM));
 }
 
+/** Top of the big works in CSS px: the ribbon sits in the vertical middle of the screen. */
+export function stageTopPx(viewW: number, viewH: number) {
+  const s = viewW / DESIGN_WIDTH;
+  return (viewH - stageHeight(viewW, viewH) * s) / 2;
+}
+
 /**
  * The big ribbon: [title card][works…] per period, looping. Neighbours are
  * spaced so that, whatever their size, they peek in by about PEEK from the edges.

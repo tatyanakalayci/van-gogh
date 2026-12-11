@@ -232,9 +232,9 @@
   position: absolute;
   left: 0;
   right: 0;
-  top: calc(var(--stage-top) + var(--stage-h) + 45px * var(--s));
+  /* 30px under the picture (at 1920 wide); the window starts at the top of the letters */
+  top: calc(var(--stage-top) + var(--stage-h) + 30px * var(--s) - 0.32em);
   height: 1.3em;
-  transform: translateY(-50%);
   overflow: hidden;
   text-align: center;
   font-size: var(--fs-text);

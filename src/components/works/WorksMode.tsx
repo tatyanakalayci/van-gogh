@@ -28,7 +28,7 @@ import {
   stageHeight,
   stripAnchor,
   stripLength,
-  STAGE_TOP,
+  stageTopPx,
   STRIP_K,
   type BigItem,
   type Carousel,
@@ -297,7 +297,7 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
       bigSize = BIG_SIZES.find((h) => h >= stageH * s * Math.min(window.devicePixelRatio || 1, 2)) ?? 2000;
       const { rowH } = rowRange(viewW, viewH);
       const H = stageH * s;
-      const T = STAGE_TOP * s;
+      const T = stageTopPx(viewW, viewH);
       const yr = startY + (T - startY) * e;
       const hr = rowH + (H - rowH) * e;
       const { anchor, i: cIdx } = stripAnchor(car, strip, pos);
@@ -354,7 +354,7 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
         return;
       }
       const stageH = stageHeight(viewW, viewH);
-      zoom.style.setProperty("--stage-top", `${STAGE_TOP * s}px`);
+      zoom.style.setProperty("--stage-top", `${stageTopPx(viewW, viewH)}px`);
       zoom.style.setProperty("--stage-h", `${stageH * s}px`);
       const n = car.items.length;
       const keep = new Set<number>();
@@ -408,7 +408,7 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
       if (e < 1) {
         const aboveBottom = startY - pitch + rowH;
         // the growing row, so the rows next to it are pushed along and never overlap it
-        const T = STAGE_TOP * s;
+        const T = stageTopPx(viewW, viewH);
         const yr = startY + (T - startY) * e;
         const hr = rowH + (stageHeight(viewW, viewH) * s - rowH) * e;
         for (const p of placeItems(strip, viewW, viewH, offsetOf, vy, margin)) {
