@@ -63,8 +63,8 @@ type Mode = "works" | "opening" | "zoom" | "closing";
 /** row number given to the items of the small strip in zoomed works */
 const STRIP_ROW = -1000;
 const RIBBON_ROW = -2000;
-/** strip wave: share of its time by which the rightmost picture starts later than the leftmost */
-const WAVE_SPREAD = 0.55;
+/** strip: share of its time by which the pictures at the edges start later than those in the middle */
+const WAVE_SPREAD = 0.35;
 const STRIP_DELAY_MS = 550;
 const STRIP_IN_MS = 750;
 const STRIP_OUT_MS = 450;
@@ -188,6 +188,9 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
           el.style.width = `${p.w}px`;
           el.style.height = `${p.h}px`;
           el.style.opacity = String(p.alpha ?? 1);
+          // numerals of the strip grow together with its pictures
+          const k = p.row === STRIP_ROW ? p.h / (ROW_HEIGHT * s * STRIP_K) : 1;
+          el.style.fontSize = k < 0.999 ? `calc(var(--fs-numeral) * ${k.toFixed(3)})` : "";
           el.style.clipPath = p.clip ? `inset(${Math.max(0, p.clip[0] - p.y)}px 0 ${Math.max(0, p.y + p.h - p.clip[1])}px 0)` : "";
           if (el.dataset.period !== p.item.period.id) {
             el.dataset.period = p.item.period.id;
@@ -381,13 +384,12 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
           out.push({ ...p, y });
         }
       }
-      // the small black-and-white copy: its pictures rise out of a mask one after another,
-      // left to right, like a wave
+      // the small black-and-white copy: every picture grows from a point to its size,
+      // starting from the middle of the screen and spreading outwards a little later
       if (stripP > 0) {
         const { anchor, i, f } = stripAnchor(car, strip, pos);
         const L = stripLength(strip, 1);
         const h = ROW_HEIGHT * s * STRIP_K;
-        const clip: [number, number] = [0, h];
         const n = car.items.length;
         for (const item of strip.items) {
           if (item.kind === "plate") continue;
@@ -396,16 +398,25 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
             const sx = viewW / 2 + r * s * STRIP_K;
             const sw = item.w * s * STRIP_K;
             if (sx > viewW + margin || sx + sw < -margin) continue;
-            const delay = Math.min(1, Math.max(0, sx / viewW)) * WAVE_SPREAD;
+            const fromMiddle = Math.min(1, Math.abs(sx + sw / 2 - viewW / 2) / (viewW / 2));
+            const delay = fromMiddle * WAVE_SPREAD;
             const t = Math.min(1, Math.max(0, (stripP - delay) / (1 - WAVE_SPREAD)));
             if (t <= 0) continue;
-            const y = h * Math.pow(1 - t, 3);
+            const k = 1 - Math.pow(1 - t, 3);
             let gray = 0;
             if (item.kind === "work") {
               const idx = car.indexOf.get(item);
               gray = 1 - (idx === i ? 1 - f : idx === (i + 1) % n ? f : 0);
             }
-            out.push({ item, x: sx, y, w: sw, h, row: STRIP_ROW, gray, clip });
+            out.push({
+              item,
+              x: sx + (sw * (1 - k)) / 2,
+              y: (h * (1 - k)) / 2,
+              w: sw * k,
+              h: h * k,
+              row: STRIP_ROW,
+              gray,
+            });
           }
         }
       }
