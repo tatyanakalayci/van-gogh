@@ -74,7 +74,7 @@ const RIBBON_ROW = -2000;
 const WAVE_SPREAD = 0.35;
 const STRIP_DELAY_MS = 550;
 /** how far (share of the strip height) the strip pictures float up while appearing */
-const STRIP_FLOAT = 0.9;
+const STRIP_FLOAT = 0.7;
 /** rows leaving for the zoomed works: extra delay of the row next to the clicked one */
 const ROW_LAG = 0.12;
 const STRIP_IN_MS = 750;
@@ -134,6 +134,7 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
     let pos = 0; // position along the big ribbon (design units)
     let posTarget = 0;
     let snapTimer = 0;
+    let tween: { from: number; to: number; start: number; dur: number } | null = null;
     let stripP = 0; // progress of the strip wave, 0..1
     // strip pictures turn to colour under the pointer (0 = black and white, 1 = colour)
     const hoverAmount = new Map<StripItem, number>();
@@ -204,9 +205,6 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
           el.style.width = `${p.w}px`;
           el.style.height = `${p.h}px`;
           el.style.opacity = String(p.alpha ?? 1);
-          // numerals of the strip grow together with its pictures
-          const k = p.row === STRIP_ROW ? p.h / (ROW_HEIGHT * s * STRIP_K) : 1;
-          el.style.fontSize = k < 0.999 ? `calc(var(--fs-numeral) * ${k.toFixed(3)})` : "";
           el.style.clipPath = p.clip ? `inset(${Math.max(0, p.clip[0] - p.y)}px 0 ${Math.max(0, p.y + p.h - p.clip[1])}px 0)` : "";
           if (el.dataset.period !== p.item.period.id) {
             el.dataset.period = p.item.period.id;
@@ -247,6 +245,25 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
     let shownCaption = -1;
     let shownPeriod = "";
     let captionFade = 1;
+    /** Replace the caption; dir 1 = new text rises from below, -1 = comes down from above, 0 = at once. */
+    const swapCaption = (text: string, dir: number) => {
+      const next = document.createElement("span");
+      next.className = styles.captionLine;
+      next.textContent = text;
+      const old = [...caption.children] as HTMLElement[];
+      if (!dir) {
+        caption.replaceChildren(next);
+        return;
+      }
+      next.style.transform = `translateY(${dir * 100}%)`;
+      caption.appendChild(next);
+      void next.offsetWidth; // start the move from below/above
+      next.style.transform = "translateY(0)";
+      for (const o of old) {
+        o.style.transform = `translateY(${-dir * 100}%)`;
+        setTimeout(() => o.remove(), 700);
+      }
+    };
     const collapseEl = zoom.querySelector<HTMLElement>(`.${styles.collapse}`)!;
     const bottomEl = zoom.querySelector<HTMLElement>(`.${styles.bottom}`)!;
 
@@ -359,14 +376,16 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
           bigEls.delete(j);
         }
       }
-      // caption of the work in the centre, fading out between works
+      // caption of the work in the centre: changes through a mask, the next one comes up
+      // from below, the previous one down from above
       const { i, f } = locate(car, pos);
       const near = f < 0.5 ? i : (i + 1) % n;
       if (near !== shownCaption) {
+        const forward = shownCaption < 0 || mod(near - shownCaption, n) <= n / 2;
+        swapCaption(captionOf(car.items[near]), shownCaption < 0 || e < 1 ? 0 : forward ? 1 : -1);
         shownCaption = near;
-        caption.textContent = captionOf(car.items[near]);
       }
-      caption.style.opacity = String(captionFade * (1 - smoothstep(0.08, 0.35, Math.min(f, 1 - f))));
+      caption.style.opacity = String(captionFade);
       // biography line for the period in the centre
       const period = car.items[near].period;
       if (period.id !== shownPeriod) {
@@ -433,8 +452,13 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
             const t = Math.min(1, Math.max(0, (stripP - delay) / (1 - WAVE_SPREAD)));
             if (t <= 0) continue;
             const k = 1 - Math.pow(1 - t, 3);
-            // the ones to the sides also float up a little as they grow (and sink back on closing)
-            const lift = h * STRIP_FLOAT * (1 - k) * smoothstep(0, 0.15, fromMiddle);
+            if (item.kind === "label") {
+              // the numeral rises into place from below, through a mask
+              out.push({ item, x: sx, y: h * (1 - k), w: sw, h, row: STRIP_ROW, clip: [0, h] });
+              continue;
+            }
+            // pictures grow from their centre while floating up into place (and sink back on closing)
+            const lift = h * STRIP_FLOAT * (1 - k);
             let gray = 0;
             if (item.kind === "work") {
               const idx = car.indexOf.get(item);
@@ -505,11 +529,16 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
       modeStart = performance.now();
       dirty = true;
     };
-    const goTo = (i: number) => {
+    /** Glide to item i; `slow` for jumps chosen by a click, which take their time. */
+    const goTo = (i: number, slow = true) => {
       posTarget = centreNear(car, i, posTarget);
+      if (slow) {
+        const dist = Math.abs(posTarget - pos);
+        tween = { from: pos, to: posTarget, start: performance.now(), dur: Math.min(1700, 700 + dist * 0.18) };
+      }
       dirty = true;
     };
-    const snap = () => goTo(nearestIndex(car, posTarget));
+    const snap = () => goTo(nearestIndex(car, posTarget), false);
 
     let last = performance.now();
     let lastPreload = -Infinity;
@@ -546,7 +575,12 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
         if (t >= 1) mode = mode === "opening" ? "zoom" : "works";
         dirty = true;
       }
-      if (pos !== posTarget) {
+      if (tween) {
+        const t = Math.min(1, (now - tween.start) / tween.dur);
+        pos = tween.from + (tween.to - tween.from) * easeInOut(t);
+        if (t >= 1) tween = null;
+        dirty = true;
+      } else if (pos !== posTarget) {
         const d = posTarget - pos;
         pos = Math.abs(d) < 0.05 ? posTarget : pos + d * (1 - Math.pow(1 - EASE_BIG, dt));
         dirty = true;
@@ -609,6 +643,7 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
       const unit = ev.deltaMode === 1 ? 40 : ev.deltaMode === 2 ? viewH : 1;
       if (mode === "works") target += toDesign(d * unit * WHEEL_SPEED);
       else if (mode === "zoom") {
+        tween = null;
         posTarget += toDesign(d * unit * WHEEL_SPEED);
         dirty = true;
         clearTimeout(snapTimer);
@@ -661,6 +696,7 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
         drag.trail.push({ x: ev.clientX, y: ev.clientY, t: now });
         while (drag.trail.length > 2 && now - drag.trail[0].t > 100) drag.trail.shift();
       } else if (mode === "zoom") {
+        tween = null;
         posTarget = drag.start - toDesign(dx);
       }
     };
@@ -681,8 +717,8 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
           // a short flick still moves on to the next work
           const i = nearestIndex(car, posTarget);
           const dx = ev.clientX - d.x;
-          if (i === d.index && Math.abs(dx) > 40) goTo(mod(i + (dx < 0 ? 1 : -1), car.items.length));
-          else goTo(i);
+          if (i === d.index && Math.abs(dx) > 40) goTo(mod(i + (dx < 0 ? 1 : -1), car.items.length), false);
+          else goTo(i, false);
         }
         return;
       }

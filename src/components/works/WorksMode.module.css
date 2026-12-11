@@ -215,6 +215,8 @@
 
 .collapse {
   position: absolute;
+  /* tracking adds space after the last letter too; this keeps the word itself centred */
+  padding-left: 0.27em;
   left: 50%;
   top: calc(128px * var(--s));
   transform: translate(-50%, -50%);
@@ -226,14 +228,25 @@
 }
 
 .caption {
+  /* a one-line window: captions slide in and out of it */
   position: absolute;
   left: 0;
   right: 0;
   top: calc(var(--stage-top) + var(--stage-h) + 45px * var(--s));
+  height: 1.3em;
   transform: translateY(-50%);
+  overflow: hidden;
   text-align: center;
   font-size: var(--fs-text);
-  line-height: 1.2;
+  line-height: 1.3;
+}
+
+.captionLine {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  transition: transform 0.55s cubic-bezier(0.65, 0, 0.35, 1);
 }
 
 .bottom {
