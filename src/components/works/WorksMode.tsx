@@ -7,6 +7,9 @@ import {
   initialOffset,
   placeItems,
   rowRange,
+  rowY,
+  visibleRows,
+  ROW_PITCH,
   DESIGN_WIDTH,
   PLATE_WIDTH,
   ROW_HEIGHT,
@@ -43,7 +46,10 @@ type Props = {
 const portraitFallback = "/portrait.jpg";
 
 const WHEEL_SPEED = 1.0;
-const DRAG_SPEED = 1.4;
+/** after a throw, the grid keeps going as far as it would move in this time */
+const GLIDE_MS = 220;
+/** vertical movement glides at this rate (share of the distance per frame at 60 fps) */
+const EASE_VERTICAL = 0.12;
 /**
  * Each row glides towards the scroll position on its own. The top row is the
  * quickest, each row below a little slower, so the rows trail one another
@@ -101,9 +107,12 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
     let viewW = root.clientWidth;
     let viewH = root.clientHeight;
     let target = initialOffset(strip);
-    // one smoothed offset per row on screen; a row added by a resize starts where its neighbour is
-    const rowOffsets: number[] = [target];
-    const offsetOf = (rank: number) => rowOffsets[Math.min(rank, rowOffsets.length - 1)];
+    // vertical position (design units): the grid is endless up and down too
+    let vy = 0;
+    let vyTarget = 0;
+    // one smoothed horizontal offset per row (by row number); a row coming into view starts where its neighbour is
+    const rowOffsets = new Map<number, number>([[0, target]]);
+    const offsetOf = (row: number) => rowOffsets.get(row) ?? rowOffsets.get(row - 1) ?? rowOffsets.get(row + 1) ?? target;
     let pointer: { x: number; y: number } | null = null;
     let placed: Placed[] = [];
     let raf = 0;
@@ -364,7 +373,7 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
 
     /** Rows for the current state: plain rows, or rows parting while one turns into the strip. */
     const layout = (margin = 0): Placed[] => {
-      if (e <= 0) return placeItems(strip, viewW, viewH, offsetOf, margin);
+      if (e <= 0) return placeItems(strip, viewW, viewH, offsetOf, vy, margin);
       const s = viewW / DESIGN_WIDTH;
       const out: Placed[] = [];
       const { pitch, rowH } = rowRange(viewW, viewH);
@@ -373,7 +382,7 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
       if (e < 1) {
         const ea = Math.min(1, e / 0.65); // the rows above leave a little sooner, making room for the strip
         const aboveBottom = startY - pitch + rowH;
-        for (const p of placeItems(strip, viewW, viewH, offsetOf, margin)) {
+        for (const p of placeItems(strip, viewW, viewH, offsetOf, vy, margin)) {
           if (p.row === zoomRow) {
             // the portrait plate on the clicked row just fades where it is
             if (p.item.kind === "plate") out.push({ ...p, alpha: 1 - smoothstep(0, 0.25, e) });
@@ -458,12 +467,16 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
       // bring the rows back so the work now in the centre sits in the middle of the screen
       const { anchor } = stripAnchor(car, strip, pos);
       const want = anchor - DESIGN_WIDTH / 2;
-      target = want + Math.round((target - want) / strip.length) * strip.length;
-      for (let r = 0; r < rowOffsets.length; r++) rowOffsets[r] = target;
-      const { centerY } = rowRange(viewW, viewH);
-      zoomRow = 0;
+      // settle the grid on whole rows: the row in the middle of the screen gets the work
+      const middle = Math.round(vy / ROW_PITCH);
+      vy = vyTarget = middle * ROW_PITCH;
+      const wantRow = want - middle * DESIGN_WIDTH;
+      target = wantRow + Math.round((target - wantRow) / strip.length) * strip.length;
+      rowOffsets.clear();
+      rowOffsets.set(middle, target);
+      zoomRow = middle;
       startX = viewW / 2;
-      startY = centerY;
+      startY = rowY(middle, viewW, viewH, vy);
       mode = "closing";
       modeStart = performance.now();
       dirty = true;
@@ -480,17 +493,26 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
       raf = requestAnimationFrame(frame);
       const dt = Math.min(64, now - last) / (1000 / 60);
       last = now;
-      const { count } = rowRange(viewW, viewH);
-      for (let rank = 0; rank < count; rank++) {
-        if (rowOffsets[rank] === undefined) rowOffsets[rank] = rowOffsets[rank - 1];
-        const cur = rowOffsets[rank];
+      if (mode === "works" && vy !== vyTarget) {
+        const d = vyTarget - vy;
+        vy = Math.abs(d) < 0.02 ? vyTarget : vy + d * (1 - Math.pow(1 - EASE_VERTICAL, dt));
+        dirty = true;
+      }
+      // every row on screen (and one beyond each edge) glides to the target on its own:
+      // the higher on the screen, the quicker, so the rows trail one another like a snake
+      const [firstRow, lastRow] = visibleRows(viewW, viewH, vy, rowRange(viewW, viewH).pitch);
+      for (const r of [...rowOffsets.keys()]) if (r < firstRow - 2 || r > lastRow + 2) rowOffsets.delete(r);
+      for (let r = firstRow; r <= lastRow; r++) {
+        if (!rowOffsets.has(r)) rowOffsets.set(r, offsetOf(r));
+        const cur = rowOffsets.get(r)!;
         const d = target - cur;
         if (d === 0) continue;
         if (Math.abs(d) < 0.02) {
-          rowOffsets[rank] = target;
+          rowOffsets.set(r, target);
         } else {
-          const ease = EASE_HEAD + (EASE_TAIL - EASE_HEAD) * (count > 1 ? rank / (count - 1) : 0);
-          rowOffsets[rank] = cur + d * (1 - Math.pow(1 - ease, dt));
+          const frac = Math.min(1, Math.max(0, rowY(r, viewW, viewH, vy) / viewH));
+          const ease = EASE_HEAD + (EASE_TAIL - EASE_HEAD) * frac;
+          rowOffsets.set(r, cur + d * (1 - Math.pow(1 - ease, dt)));
         }
         dirty = true;
       }
@@ -549,11 +571,31 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
         snapTimer = window.setTimeout(snap, SNAP_DELAY);
       }
     };
-    let drag: { x: number; y: number; start: number; moved: boolean; id: number; index: number } | null = null;
+    type Drag = {
+      x: number;
+      y: number;
+      start: number;
+      startY: number;
+      moved: boolean;
+      id: number;
+      index: number;
+      /** recent pointer positions, for the glide after letting go */
+      trail: { x: number; y: number; t: number }[];
+    };
+    let drag: Drag | null = null;
     const onDown = (ev: PointerEvent) => {
       if ((ev.target as HTMLElement).closest("a")) return;
       const start = mode === "zoom" ? posTarget : target;
-      drag = { x: ev.clientX, y: ev.clientY, start, moved: false, id: ev.pointerId, index: nearestIndex(car, posTarget) };
+      drag = {
+        x: ev.clientX,
+        y: ev.clientY,
+        start,
+        startY: vyTarget,
+        moved: false,
+        id: ev.pointerId,
+        index: nearestIndex(car, posTarget),
+        trail: [{ x: ev.clientX, y: ev.clientY, t: performance.now() }],
+      };
     };
     const onMove = (ev: PointerEvent) => {
       const r = root.getBoundingClientRect();
@@ -568,8 +610,12 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
       }
       if (!drag.moved) return;
       if (mode === "works") {
-        const d = Math.abs(dx) > Math.abs(dy) ? -dx : -dy;
-        target = drag.start + toDesign(d * DRAG_SPEED);
+        // drag walks the endless grid in any direction
+        target = drag.start - toDesign(dx);
+        vyTarget = drag.startY - toDesign(dy);
+        const now = performance.now();
+        drag.trail.push({ x: ev.clientX, y: ev.clientY, t: now });
+        while (drag.trail.length > 2 && now - drag.trail[0].t > 100) drag.trail.shift();
       } else if (mode === "zoom") {
         posTarget = drag.start - toDesign(dx);
       }
@@ -578,6 +624,15 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
       const d = drag;
       drag = null;
       if (d?.moved) {
+        if (mode === "works") {
+          // keep gliding in the direction of the throw
+          const a = d.trail[0];
+          const dtMs = performance.now() - a.t;
+          if (dtMs > 0 && dtMs < 150) {
+            target -= toDesign(((ev.clientX - a.x) / dtMs) * GLIDE_MS);
+            vyTarget -= toDesign(((ev.clientY - a.y) / dtMs) * GLIDE_MS);
+          }
+        }
         if (mode === "zoom") {
           // a short flick still moves on to the next work
           const i = nearestIndex(car, posTarget);
@@ -633,8 +688,10 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
         return;
       }
       if (mode !== "works") return;
-      if (ev.key === "ArrowRight" || ev.key === "ArrowDown") target += DESIGN_WIDTH / 4;
-      if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") target -= DESIGN_WIDTH / 4;
+      if (ev.key === "ArrowRight") target += DESIGN_WIDTH / 4;
+      if (ev.key === "ArrowLeft") target -= DESIGN_WIDTH / 4;
+      if (ev.key === "ArrowDown") vyTarget += ROW_PITCH;
+      if (ev.key === "ArrowUp") vyTarget -= ROW_PITCH;
       if (ev.key === "PageDown" || ev.key === " ") target += DESIGN_WIDTH;
       if (ev.key === "PageUp") target -= DESIGN_WIDTH;
     };

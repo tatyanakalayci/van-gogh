@@ -60,46 +60,54 @@ export type Placed = {
   hiRes?: number;
 };
 
-/**
- * Rows are copies of the same strip. Each row below is shifted forward by one
- * screen width, so whatever leaves the left edge of a row re-enters at the
- * right edge of the row above it.
- */
-/** Rows shown for a viewport: ranks 0..count-1, rank `centre` is the row with the plate. */
+/** Row sizes for a viewport, in CSS px. Row 0 sits in the middle of the screen when vy = 0. */
 export function rowRange(viewW: number, viewH: number) {
   const s = viewW / DESIGN_WIDTH;
   const rowH = ROW_HEIGHT * s;
   const pitch = ROW_PITCH * s;
   const centerY = viewH / 2 - rowH / 2;
-  const above = Math.ceil(centerY / pitch) + 1;
-  const below = Math.ceil((viewH - centerY) / pitch) + 1;
-  return { s, rowH, pitch, centerY, above, count: above + below + 1 };
+  return { s, rowH, pitch, centerY };
+}
+
+/** Screen y (CSS px) of row r for a vertical scroll position vy (design units). */
+export function rowY(r: number, viewW: number, viewH: number, vy: number) {
+  const { s, pitch, centerY } = rowRange(viewW, viewH);
+  return centerY + r * pitch - vy * s;
+}
+
+/** First and last row on screen (or within `margin` CSS px of it). */
+export function visibleRows(viewW: number, viewH: number, vy: number, margin = 0): [number, number] {
+  const { s, rowH, pitch, centerY } = rowRange(viewW, viewH);
+  const first = Math.ceil((-margin - rowH - centerY + vy * s) / pitch);
+  const last = Math.floor((viewH + margin - centerY + vy * s) / pitch);
+  return [first, last];
 }
 
 /**
- * Rows are copies of the same strip. Each row below is shifted forward by one
- * screen width, so whatever leaves the left edge of a row re-enters at the
- * right edge of the row above it.
+ * Rows are copies of the same strip, endless up and down. Each row below is
+ * shifted forward by one screen width, so whatever leaves the left edge of a
+ * row re-enters at the right edge of the row above it.
  *
- * Every row has its own scroll offset (`offsetOf(rank)`), so rows can trail
- * one another while moving and line up again when scrolling stops.
+ * Every row has its own horizontal offset (`offsetOf(row)`), so rows can trail
+ * one another while moving and line up again when they stop. `vy` is the
+ * vertical scroll position in design units.
  */
 export function placeItems(
   strip: Strip,
   viewW: number,
   viewH: number,
-  offsetOf: (rank: number) => number,
+  offsetOf: (row: number) => number,
+  vy: number,
   /** also include items this many CSS px beyond the screen edges (for preloading) */
   margin = 0,
 ): Placed[] {
-  const { s, rowH, pitch, centerY, above, count } = rowRange(viewW, viewH);
+  const { s, rowH } = rowRange(viewW, viewH);
   const L = strip.length;
   const out: Placed[] = [];
-  for (let rank = 0; rank < count; rank++) {
-    const row = rank - above;
-    const y = centerY + row * pitch;
-    if (y > viewH + margin || y + rowH < -margin) continue;
-    const offset = offsetOf(rank);
+  const [first, last] = visibleRows(viewW, viewH, vy, margin);
+  for (let row = first; row <= last; row++) {
+    const y = rowY(row, viewW, viewH, vy);
+    const offset = offsetOf(row);
     for (const item of strip.items) {
       let rel = (item.x - (offset + row * DESIGN_WIDTH)) % L;
       if (rel < 0) rel += L;
