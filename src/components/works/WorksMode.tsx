@@ -92,6 +92,15 @@ const captionOf = (b: BigItem) => {
   if (end) return { title: end[1], year };
   return { title, year: title.includes(year) ? "" : year };
 };
+/** short words that stay lower case inside a title */
+const SMALL_WORDS = new Set(["a", "an", "and", "as", "at", "but", "by", "for", "in", "nor", "of", "on", "or", "the", "to", "with", "van"]);
+/** Title Case for the chapter cards: "Childhood and the search for vocation" → "Childhood and the Search for Vocation". */
+const titleCase = (t: string) =>
+  t.replace(/[\p{L}'’]+/gu, (w, at: number) => {
+    // small words stay lower case, also at the start of a second line ("the Search…")
+    if (at > 0 && SMALL_WORDS.has(w.toLowerCase())) return w.toLowerCase();
+    return w[0].toUpperCase() + w.slice(1);
+  });
 /** turning one page takes this long; jumps further away a little longer */
 const PAGE_MS = 750;
 /** wheel: this much scrolling turns a page; then it waits for the wheel to stop */
@@ -305,7 +314,7 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
       el.children[0].textContent = `${b.period.numeral}.`;
       const body = el.children[1];
       body.children[0].textContent = `${b.period.numeral}.`;
-      body.children[1].textContent = b.period.title;
+      body.children[1].textContent = titleCase(b.period.title);
       body.children[2].textContent = b.period.years;
       ribbon.appendChild(el);
       return el;

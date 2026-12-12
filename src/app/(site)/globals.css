@@ -1,6 +1,40 @@
-@import "@fontsource/eb-garamond/400.css";
-@import "@fontsource/eb-garamond/400-italic.css";
-@import "@fontsource/eb-garamond/500.css";
+/*
+ * EB Garamond, the full font (the usual web copies leave out the old-style figures that
+ * the design uses: 1853–1880 with descending 3, 5, 8…). One variable file per style,
+ * split so Cyrillic and other extra letters load only when a page uses them.
+ */
+@font-face {
+  font-family: "EB Garamond";
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url("/fonts/EBGaramond-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0300-0304, U+2000-206F, U+20AC, U+2122, U+2190-2193, U+2212;
+}
+@font-face {
+  font-family: "EB Garamond";
+  font-style: normal;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url("/fonts/EBGaramond-ext.woff2") format("woff2");
+  unicode-range: U+0100-024F, U+0400-04FF, U+1E00-1EFF, U+2116;
+}
+@font-face {
+  font-family: "EB Garamond";
+  font-style: italic;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url("/fonts/EBGaramond-Italic-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0300-0304, U+2000-206F, U+20AC, U+2122, U+2190-2193, U+2212;
+}
+@font-face {
+  font-family: "EB Garamond";
+  font-style: italic;
+  font-weight: 400 800;
+  font-display: swap;
+  src: url("/fonts/EBGaramond-Italic-ext.woff2") format("woff2");
+  unicode-range: U+0100-024F, U+0400-04FF, U+1E00-1EFF, U+2116;
+}
 
 :root {
   --bg: #ffffff;
@@ -22,6 +56,8 @@ body {
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font-serif);
+  /* all figures on the site are old-style, as in the design */
+  font-variant-numeric: oldstyle-nums proportional-nums;
   -webkit-font-smoothing: antialiased;
 }
 

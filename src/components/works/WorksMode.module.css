@@ -199,6 +199,22 @@
   letter-spacing: -0.02em;
 }
 
+/*
+ * 40px (at 1920 wide) between the numeral, the title and the years, measured as in Figma:
+ * the numeral and the years from their capitals and baseline, the title by its line boxes.
+ * For EB Garamond at 39/60 the line box reaches 18.47px above the capitals and 16.17px
+ * below the baseline.
+ */
+.cardNumeral {
+  margin-top: calc(-18.47px * var(--s));
+  margin-bottom: calc(23.83px * var(--s));
+}
+
+.cardYears {
+  margin-top: calc(21.53px * var(--s));
+  margin-bottom: calc(-16.17px * var(--s));
+}
+
 .cardTitle {
   font-size: max(28px, calc(73px * var(--s)));
   line-height: max(29px, calc(75px * var(--s)));
