@@ -82,15 +82,11 @@ const STRIP_OUT_MS = 450;
 /** Sizes of the big copies, in steps so the CDN can cache them. */
 const BIG_SIZES = [600, 800, 1000, 1200, 1600, 2000];
 
-/** Caption of a big work: the title, and the year on the line below. */
+/** Caption of a big work: "title, year" on one line. */
 const captionOf = (b: BigItem) => {
-  if (!b.work) return { title: "", year: "" };
+  if (!b.work) return "";
   const { title, year } = b.work;
-  if (!year) return { title, year: "" };
-  // a year already written at the end of the title moves to the line below
-  const end = title.trim().match(new RegExp(`^(.*?)[,\\s]+${year.replace(/[^\\w]/g, "\\$&")}$`));
-  if (end) return { title: end[1], year };
-  return { title, year: title.includes(year) ? "" : year };
+  return year && !title.includes(year) ? `${title}, ${year}` : title;
 };
 /** short words that stay lower case inside a title */
 const SMALL_WORDS = new Set(["a", "an", "and", "as", "at", "but", "by", "for", "in", "nor", "of", "on", "or", "the", "to", "with", "van"]);
@@ -260,15 +256,14 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
     let shownPeriod = "";
     let captionFade = 1;
     /**
-     * Replace the caption (title, and the year below it). Each line slides through its own
-     * mask, the year a moment after the title: dir 1 = the new one rises from below,
+     * Replace the caption. It slides through a mask a moment after the page turns: dir 1 = the new one rises from below,
      * -1 = comes down from above, 0 = at once. `top` = where it sits (under its picture).
      */
-    const swapCaption = (text: { title: string; year: string }, top: number, dir: number) => {
+    const swapCaption = (text: string, top: number, dir: number) => {
       const group = document.createElement("div");
       group.className = styles.captionGroup;
       group.style.top = `${top}px`;
-      const lines = [text.title, text.year].map((t, n) => {
+      const lines = [text].map((t, n) => {
         const mask = document.createElement("div");
         mask.className = styles.captionMask;
         const line = document.createElement("span");
