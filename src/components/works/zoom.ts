@@ -8,14 +8,18 @@ import { DESIGN_WIDTH, PLATE_WIDTH, ROW_HEIGHT, type Strip, type StripItem } fro
  */
 export const STRIP_HEIGHT = 60;
 export const STRIP_K = STRIP_HEIGHT / ROW_HEIGHT;
-/** how far the neighbouring works reach in from the screen edges */
-export const PEEK = 126;
+/** the neighbouring works always peek in from the screen edges by this much */
+export const PEEK = 120;
+/** gap between a peeking neighbour and the next work beyond it (off screen) */
+export const OFF_GAP = 120;
+/** widest a big work may be: the screen less the peeks and the same again as air */
+export const MAX_W = DESIGN_WIDTH - 4 * PEEK;
 export const STAGE_TOP = 200;
 export const STAGE_MAX = 680;
 /** room kept under the big works for the caption and the biography line */
 export const STAGE_BOTTOM_ROOM = 200;
-/** width of the period title card in the big ribbon */
-export const TITLE_CARD_W = 1100;
+/** width of the period title card (its own module between the peeking works) */
+export const TITLE_CARD_W = MAX_W;
 
 export type BigItem = {
   kind: "title" | "work";
@@ -23,13 +27,13 @@ export type BigItem = {
   src: StripItem;
   period: Period;
   work?: Work;
-  /** width in design units */
+  /** size in design units */
   w: number;
-  /** centre along the ribbon, in design units */
-  c: number;
+  h: number;
 };
 
-export type Carousel = { items: BigItem[]; length: number; indexOf: Map<StripItem, number> };
+/** The big works turn like pages: position = index of the work in the centre (fractional while turning). */
+export type Carousel = { items: BigItem[]; indexOf: Map<StripItem, number> };
 
 /** Height of the big works, in design units, for a viewport. */
 export function stageHeight(viewW: number, viewH: number) {
@@ -43,54 +47,55 @@ export function stageTopPx(viewW: number, viewH: number) {
   return (viewH - stageHeight(viewW, viewH) * s) / 2;
 }
 
-/**
- * The big ribbon: [title card][works…] per period, looping. Neighbours are
- * spaced so that, whatever their size, they peek in by about PEEK from the edges.
- */
+/** [title card][works…] per period, looping. */
 export function buildCarousel(strip: Strip, stageH: number): Carousel {
   const items: BigItem[] = [];
   for (const it of strip.items) {
-    if (it.kind === "label") items.push({ kind: "title", src: it, period: it.period, w: TITLE_CARD_W, c: 0 });
-    else if (it.kind === "work")
-      items.push({ kind: "work", src: it, period: it.period, work: it.work, w: it.work.aspect * stageH, c: 0 });
+    if (it.kind === "label") items.push({ kind: "title", src: it, period: it.period, w: TITLE_CARD_W, h: stageH });
+    else if (it.kind === "work") {
+      const w = Math.min(it.work.aspect * stageH, MAX_W);
+      items.push({ kind: "work", src: it, period: it.period, work: it.work, w, h: w / it.work.aspect });
+    }
   }
-  const half = DESIGN_WIDTH / 2 - PEEK;
-  let c = 0;
-  for (let i = 0; i < items.length; i++) {
-    items[i].c = c;
-    const next = items[(i + 1) % items.length];
-    c += half + (items[i].w + next.w) / 4;
-  }
-  return { items, length: c, indexOf: new Map(items.map((b, i) => [b.src, i])) };
+  return { items, indexOf: new Map(items.map((b, i) => [b.src, i])) };
 }
 
 export const mod = (a: number, n: number) => ((a % n) + n) % n;
 
-/** Which two items a ribbon position falls between: index i and fraction f towards i+1. */
+/** Which two items a position falls between: index i and fraction f towards i+1. */
 export function locate(car: Carousel, pos: number) {
-  const p = mod(pos, car.length);
-  const { items } = car;
-  let lo = 0;
-  let hi = items.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1;
-    if (items[mid].c <= p) lo = mid;
-    else hi = mid - 1;
-  }
-  const next = lo + 1 < items.length ? items[lo + 1].c : car.length;
-  return { i: lo, f: (p - items[lo].c) / (next - items[lo].c) };
+  const n = car.items.length;
+  const fl = Math.floor(pos);
+  return { i: mod(fl, n), f: pos - fl };
 }
 
-/** Ribbon position of item `i` nearest to `near` (the ribbon loops). */
+/** Position of item `i` nearest to `near` (the works loop). */
 export function centreNear(car: Carousel, i: number, near: number) {
-  const c = car.items[i].c;
-  return c + Math.round((near - c) / car.length) * car.length;
+  const n = car.items.length;
+  return i + Math.round((near - i) / n) * n;
 }
 
-/** Index of the item closest to a ribbon position. */
+/** Index of the item closest to a position. */
 export function nearestIndex(car: Carousel, pos: number) {
-  const { i, f } = locate(car, pos);
-  return f < 0.5 ? i : (i + 1) % car.items.length;
+  return mod(Math.round(pos), car.items.length);
+}
+
+/**
+ * Left edge (design units) of the item k places from item c, while c is in the centre:
+ * c centred, its neighbours peeking in by PEEK, the rest beyond them off screen.
+ */
+export function pageLeft(car: Carousel, c: number, k: number) {
+  const n = car.items.length;
+  const w = (j: number) => car.items[mod(j, n)].w;
+  if (k === 0) return DESIGN_WIDTH / 2 - w(c) / 2;
+  if (k > 0) {
+    let x = DESIGN_WIDTH - PEEK;
+    for (let m = 2; m <= k; m++) x += w(c + m - 1) + OFF_GAP;
+    return x;
+  }
+  let x = PEEK - w(c - 1);
+  for (let m = -2; m >= k; m--) x -= OFF_GAP + w(c + m);
+  return x;
 }
 
 /** Point of the small strip (design units) that sits under the screen centre for a ribbon position. */

@@ -24,6 +24,7 @@ import {
   locate,
   mod,
   nearestIndex,
+  pageLeft,
   smoothstep,
   stageHeight,
   stripAnchor,
@@ -63,8 +64,6 @@ const EASE_TAIL = 0.04;
 const EASE_BIG = 0.1;
 const OPEN_MS = 1100;
 const CLOSE_MS = 900;
-/** after the last wheel tick, settle on the nearest work */
-const SNAP_DELAY = 160;
 
 type Mode = "works" | "opening" | "zoom" | "closing";
 /** row number given to the items of the small strip in zoomed works */
@@ -83,11 +82,21 @@ const STRIP_OUT_MS = 450;
 /** Sizes of the big copies, in steps so the CDN can cache them. */
 const BIG_SIZES = [600, 800, 1000, 1200, 1600, 2000];
 
+/** Caption of a big work: the title, and the year on the line below. */
 const captionOf = (b: BigItem) => {
-  if (!b.work) return "";
+  if (!b.work) return { title: "", year: "" };
   const { title, year } = b.work;
-  return year && !title.includes(year) ? `${title}, ${year}` : title;
+  if (!year) return { title, year: "" };
+  // a year already written at the end of the title moves to the line below
+  const end = title.trim().match(new RegExp(`^(.*?)[,\\s]+${year.replace(/[^\\w]/g, "\\$&")}$`));
+  if (end) return { title: end[1], year };
+  return { title, year: title.includes(year) ? "" : year };
 };
+/** turning one page takes this long; jumps further away a little longer */
+const PAGE_MS = 750;
+/** wheel: this much scrolling turns a page; then it waits for the wheel to stop */
+const WHEEL_PAGE = 40;
+const WHEEL_QUIET_MS = 220;
 
 export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiography }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -131,7 +140,7 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
     let startX = 0; // where the anchor of that row sat on screen when the zoom began
     let startY = 0;
     let car: Carousel = buildCarousel(strip, stageHeight(viewW, viewH));
-    let pos = 0; // position along the big ribbon (design units)
+    let pos = 0; // index of the big work in the centre (fractional while a page turns)
     let posTarget = 0;
     let snapTimer = 0;
     let tween: { from: number; to: number; start: number; dur: number } | null = null;
@@ -144,12 +153,8 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
       viewH = root.clientHeight;
       renderer.resize(viewW, viewH);
       renderer.setRowHeight(rowRange(viewW, viewH).rowH);
-      // keep the same work in the centre when the ribbon is rebuilt for the new size
-      const { i, f } = locate(car, pos);
+      // sizes of the big works depend on the screen; the position (an index) stays
       car = buildCarousel(strip, stageHeight(viewW, viewH));
-      const next = car.items[(i + 1) % car.items.length];
-      const span = (i + 1 < car.items.length ? next.c : car.length) - car.items[i].c;
-      pos = posTarget = car.items[i].c + f * span;
       dirty = true;
     };
     resize();
@@ -245,24 +250,48 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
     let shownCaption = -1;
     let shownPeriod = "";
     let captionFade = 1;
-    /** Replace the caption; dir 1 = new text rises from below, -1 = comes down from above, 0 = at once. */
-    const swapCaption = (text: string, dir: number) => {
-      const next = document.createElement("span");
-      next.className = styles.captionLine;
-      next.textContent = text;
+    /**
+     * Replace the caption (title, and the year below it). Each line slides through its own
+     * mask, the year a moment after the title: dir 1 = the new one rises from below,
+     * -1 = comes down from above, 0 = at once. `top` = where it sits (under its picture).
+     */
+    const swapCaption = (text: { title: string; year: string }, top: number, dir: number) => {
+      const group = document.createElement("div");
+      group.className = styles.captionGroup;
+      group.style.top = `${top}px`;
+      const lines = [text.title, text.year].map((t, n) => {
+        const mask = document.createElement("div");
+        mask.className = styles.captionMask;
+        const line = document.createElement("span");
+        line.className = styles.captionLine;
+        line.textContent = t;
+        line.style.transitionDelay = `${0.12 + n * 0.1}s`;
+        mask.appendChild(line);
+        group.appendChild(mask);
+        return line;
+      });
       const old = [...caption.children] as HTMLElement[];
       if (!dir) {
-        caption.replaceChildren(next);
+        caption.replaceChildren(group);
         return;
       }
-      next.style.transform = `translateY(${dir * 100}%)`;
-      caption.appendChild(next);
-      void next.offsetWidth; // start the move from below/above
-      next.style.transform = "translateY(0)";
+      for (const l of lines) l.style.transform = `translateY(${dir * 100}%)`;
+      caption.appendChild(group);
+      void group.offsetWidth; // start the move from below/above
+      for (const l of lines) l.style.transform = "translateY(0)";
       for (const o of old) {
-        o.style.transform = `translateY(${-dir * 100}%)`;
-        setTimeout(() => o.remove(), 700);
+        o.querySelectorAll<HTMLElement>(`.${styles.captionLine}`).forEach((l, n) => {
+          l.style.transitionDelay = `${n * 0.06}s`;
+          l.style.transform = `translateY(${-dir * 100}%)`;
+        });
+        setTimeout(() => o.remove(), 900);
       }
+    };
+    /** Caption top for item j: 30px (design) under its picture. */
+    const captionTop = (j: number) => {
+      const s = viewW / DESIGN_WIDTH;
+      const H = stageHeight(viewW, viewH) * s;
+      return stageTopPx(viewW, viewH) + (H + car.items[j].h * s) / 2 + 30 * s;
     };
     const collapseEl = zoom.querySelector<HTMLElement>(`.${styles.collapse}`)!;
     const bottomEl = zoom.querySelector<HTMLElement>(`.${styles.bottom}`)!;
@@ -298,44 +327,47 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
       const { rowH } = rowRange(viewW, viewH);
       const H = stageH * s;
       const T = stageTopPx(viewW, viewH);
-      const yr = startY + (T - startY) * e;
-      const hr = rowH + (H - rowH) * e;
       const { anchor, i: cIdx } = stripAnchor(car, strip, pos);
       const cItem = car.items[cIdx];
-      const span = (j: number) => (j + 1 < n ? car.items[j + 1].c : car.length) - car.items[j].c;
+      // the big works turn like pages: interpolate between the layout with item c in the
+      // centre and the one with c + 1 in the centre
+      const c = Math.floor(pos);
+      const f = pos - c;
+      const ribX = (k: number) => (pageLeft(car, c, k) * (1 - f) + pageLeft(car, c + 1, k - 1) * f) * s;
       const rowX0 = startX + (cItem.src.x - anchor) * s;
-      const ribX0 = viewW / 2 + (centreNear(car, cIdx, pos) - pos) * s - (cItem.w * s) / 2;
-      const place = (k: number, j: number, rowX: number, ribX: number) => {
+      const place = (k: number, j: number, rowX: number) => {
         const b = car.items[j];
-        const x = rowX + (ribX - rowX) * e;
+        const rx = ribX(k);
+        const x = rowX + (rx - rowX) * e;
         const w = b.src.w * s + (b.w * s - b.src.w * s) * e;
-        if (x > viewW + 40 || x + w < -40) return false;
-        out.push({ j, k, x, y: yr, w, h: hr });
-        return true;
+        // each big work sits in the vertical middle of the stage
+        const ry = T + ((H - b.h * s) / 2);
+        const y = startY + (ry - startY) * e;
+        const h = rowH + (b.h * s - rowH) * e;
+        const gone = rowX > viewW + 40 || rowX + b.src.w * s < -40;
+        const ribGone = rx > viewW + 40 || rx + b.w * s < -40;
+        if (x <= viewW + 40 && x + w >= -40) out.push({ j, k, x, y, w, h });
+        return !(gone && ribGone);
       };
-      place(0, cIdx, rowX0, ribX0);
+      place(0, cIdx, rowX0);
       {
         let j = cIdx;
         let rowX = rowX0;
-        let ribX = ribX0;
         for (let k = 1; k < n; k++) {
           const nj = (j + 1) % n;
           rowX += car.items[j].src.w * s + (nj === 0 ? PLATE_WIDTH * s : 0);
-          ribX += (car.items[j].w / 2 + span(j) - car.items[nj].w / 2) * s;
           j = nj;
-          if (!place(k, j, rowX, ribX) && rowX > viewW && ribX > viewW) break;
+          if (!place(k, j, rowX) && k > 2) break;
         }
       }
       {
         let j = cIdx;
         let rowX = rowX0;
-        let ribX = ribX0;
         for (let k = -1; k > -n; k--) {
           const pj = mod(j - 1, n);
           rowX -= car.items[pj].src.w * s + (j === 0 ? PLATE_WIDTH * s : 0);
-          ribX -= (span(pj) + car.items[pj].w / 2 - car.items[j].w / 2) * s;
           j = pj;
-          if (!place(k, j, rowX, ribX) && rowX + car.items[j].src.w * s < 0 && ribX + car.items[j].w * s < 0) break;
+          if (!place(k, j, rowX) && k < -2) break;
         }
       }
       return out;
@@ -382,9 +414,11 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
       const near = f < 0.5 ? i : (i + 1) % n;
       if (near !== shownCaption) {
         const forward = shownCaption < 0 || mod(near - shownCaption, n) <= n / 2;
-        swapCaption(captionOf(car.items[near]), shownCaption < 0 || e < 1 ? 0 : forward ? 1 : -1);
+        swapCaption(captionOf(car.items[near]), captionTop(near), shownCaption < 0 || e < 1 ? 0 : forward ? 1 : -1);
         shownCaption = near;
       }
+      const current = caption.lastElementChild as HTMLElement | null;
+      if (current) current.style.top = `${captionTop(shownCaption)}px`;
       caption.style.opacity = String(captionFade);
       // biography line for the period in the centre
       const period = car.items[near].period;
@@ -505,7 +539,7 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
       zoomRow = hit.row;
       startX = hit.x + hit.w / 2;
       startY = hit.y;
-      pos = posTarget = car.items[idx].c;
+      pos = posTarget = idx;
       mode = "opening";
       modeStart = performance.now();
       dirty = true;
@@ -529,16 +563,14 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
       modeStart = performance.now();
       dirty = true;
     };
-    /** Glide to item i; `slow` for jumps chosen by a click, which take their time. */
-    const goTo = (i: number, slow = true) => {
+    /** Turn the pages to item i: one page in PAGE_MS, jumps further away a little longer. */
+    const goTo = (i: number) => {
       posTarget = centreNear(car, i, posTarget);
-      if (slow) {
-        const dist = Math.abs(posTarget - pos);
-        tween = { from: pos, to: posTarget, start: performance.now(), dur: Math.min(1700, 700 + dist * 0.18) };
-      }
+      const dist = Math.abs(posTarget - pos);
+      if (dist < 1e-4) return;
+      tween = { from: pos, to: posTarget, start: performance.now(), dur: Math.min(1800, PAGE_MS * Math.min(1, dist) + Math.max(0, dist - 1) * 90) };
       dirty = true;
     };
-    const snap = () => goTo(nearestIndex(car, posTarget), false);
 
     let last = performance.now();
     let lastPreload = -Infinity;
@@ -582,7 +614,7 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
         dirty = true;
       } else if (pos !== posTarget) {
         const d = posTarget - pos;
-        pos = Math.abs(d) < 0.05 ? posTarget : pos + d * (1 - Math.pow(1 - EASE_BIG, dt));
+        pos = Math.abs(d) < 0.0005 ? posTarget : pos + d * (1 - Math.pow(1 - EASE_BIG, dt));
         dirty = true;
       }
       // the strip wave runs on its own clock, partly after the main opening has finished
@@ -637,17 +669,27 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
 
     // ---- input: wheel / trackpad, touch & mouse drag, keyboard
     const toDesign = (px: number) => px / (viewW / DESIGN_WIDTH);
+    let wheelAcc = 0;
+    let wheelLocked = false;
     const onWheel = (ev: WheelEvent) => {
       ev.preventDefault();
       const d = Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.deltaY;
       const unit = ev.deltaMode === 1 ? 40 : ev.deltaMode === 2 ? viewH : 1;
       if (mode === "works") target += toDesign(d * unit * WHEEL_SPEED);
       else if (mode === "zoom") {
-        tween = null;
-        posTarget += toDesign(d * unit * WHEEL_SPEED);
-        dirty = true;
+        // one page per wheel gesture: turn once enough has scrolled, then wait for the wheel to rest
         clearTimeout(snapTimer);
-        snapTimer = window.setTimeout(snap, SNAP_DELAY);
+        snapTimer = window.setTimeout(() => {
+          wheelAcc = 0;
+          wheelLocked = false;
+        }, WHEEL_QUIET_MS);
+        if (wheelLocked) return;
+        wheelAcc += d * unit;
+        if (Math.abs(wheelAcc) >= WHEEL_PAGE) {
+          goTo(mod(nearestIndex(car, posTarget) + Math.sign(wheelAcc), car.items.length));
+          wheelLocked = true;
+          wheelAcc = 0;
+        }
       }
     };
     type Drag = {
@@ -697,7 +739,8 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
         while (drag.trail.length > 2 && now - drag.trail[0].t > 100) drag.trail.shift();
       } else if (mode === "zoom") {
         tween = null;
-        posTarget = drag.start - toDesign(dx);
+        // dragging half a screen turns a page
+        posTarget = drag.start - dx / (viewW / 2);
       }
     };
     const onUp = (ev: PointerEvent) => {
@@ -717,8 +760,8 @@ export default function WorksMode({ periods, portrait, onSwitchMode, onOpenBiogr
           // a short flick still moves on to the next work
           const i = nearestIndex(car, posTarget);
           const dx = ev.clientX - d.x;
-          if (i === d.index && Math.abs(dx) > 40) goTo(mod(i + (dx < 0 ? 1 : -1), car.items.length), false);
-          else goTo(i, false);
+          if (i === d.index && Math.abs(dx) > 40) goTo(mod(i + (dx < 0 ? 1 : -1), car.items.length));
+          else goTo(i);
         }
         return;
       }

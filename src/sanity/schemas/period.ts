@@ -19,7 +19,7 @@ export const period = defineType({
       group: "about",
       validation: (r) => r.required().integer().min(1),
     }),
-    defineField({ name: "title", title: "Title", type: "string", group: ["about", "biography"], validation: (r) => r.required() }),
+    defineField({ name: "title", title: "Title", type: "text", rows: 2, group: ["about", "biography"], description: "Press Enter where the title should break onto a new line", validation: (r) => r.required() }),
     defineField({ name: "years", title: "Years", type: "string", group: ["about", "biography"], description: "For example 1853–1880" }),
     defineField({
       name: "artworks",
